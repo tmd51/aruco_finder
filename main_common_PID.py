@@ -13,12 +13,12 @@ IMU NOTE:   IMU (LSM6DSOX) is connected directly to RPi5 I2C — NOT to the
 
 TUNING REQUIRED before first run:
     ENCODER_CPR  — counts per revolution for your specific encoder.
-                   PENDING RECALIBRATION as of 2026-07-19 — the value
-                   below was empirically validated against 1x IRQ
-                   decoding, which this file no longer uses (see PIO
-                   QUADRATURE ENCODERS section below). BYPASS_PID is
-                   forced True below until this is re-measured — don't
-                   flip it back without a fresh bench calibration.
+                   RECALIBRATED 2026-07-19 for PIO decode (3418, see
+                   that constant's own comment for method/data). MAX_RPM
+                   and the per-wheel PID gains below are still tuned
+                   against the OLD CPR's derived RPM figures, though —
+                   don't set BYPASS_PID back to False until those are
+                   re-validated too (see BYPASS_PID's own comment).
     MAX_RPM      — maximum RPM of your motors under load
     PID_KP/KI/KD — start with defaults, tune on bench with wheels off ground
 
@@ -129,7 +129,34 @@ import select
 # ============================================================
 # TUNING CONSTANTS  ← adjust these for your specific hardware
 # ============================================================
-ENCODER_CPR   = 1500     # EMPIRICALLY VALIDATED 2026-07-09 (v15) — this
+ENCODER_CPR   = 3418     # RECALIBRATED 2026-07-19 (v18) for PIO decode — the
+                        # 1500 value below this comment (kept for history)
+                        # was calibrated against 1x IRQ decode, which this
+                        # file no longer uses. Method: FL wheel spun alone
+                        # at a fixed moderate duty (pio_continuous_run.py,
+                        # TEST_DUTY=25000/65535) for 30s; steady-state tick
+                        # rate measured automatically via linear fit over
+                        # t>=2.0s (excludes spin-up ramp) = 2291.5 counts/
+                        # sec. Independently, 20 full wheel revolutions
+                        # timed by stopwatch = 29.83s (0.67047 rev/s).
+                        # CPR = tick_rate / rev_rate = 2291.5 / 0.67047 =
+                        # 3417.8, rounded to 3418. This is ~2.28x the old
+                        # 1x-decode CPR=1500 — a real, PIO-measured ratio,
+                        # not a theoretical 2x/4x assumption (see the old
+                        # CPR's own history below for why theory alone is
+                        # not trusted here).
+                        #
+                        # NOT YET DONE: MAX_RPM below and the PID gains
+                        # further down were tuned/measured using the OLD
+                        # CPR — their underlying raw counts/sec are still
+                        # valid, but any RPM figures quoted in their
+                        # comments do not carry over (rpm = vel*60/CPR,
+                        # and CPR just changed). Re-validate MAX_RPM (a
+                        # full-duty open-loop ceiling test) and PID gains
+                        # before setting BYPASS_PID back to False.
+                        #
+                        # ---- historical value, superseded above ----
+                        # EMPIRICALLY VALIDATED 2026-07-09 (v15) — this
                         # replaces an earlier theoretical derivation (747)
                         # that turned out to be WRONG. That derivation
                         # assumed Pololu's "12 CPR" spec already included
@@ -192,12 +219,18 @@ TELEM_MS       = 50     # Telemetry transmit period = 20 Hz
 # FORCED BACK TO True (2026-07-19) — switching encoder decode from 1x
 # IRQ to PIO (see PIO QUADRATURE ENCODERS below) changes how many raw
 # ticks correspond to one wheel revolution, so ENCODER_CPR/MAX_CPS
-# below are stale until re-measured against the new decode. Feeding a
+# below were stale until re-measured against the new decode. Feeding a
 # wrong MAX_CPS into the PID normalization is exactly the saturation
 # bug already diagnosed once this session (see note above) — staying
-# open-loop avoids repeating it. Do not set False until ENCODER_CPR has
-# been recalibrated for PIO decode (rpm telemetry is similarly stale
-# under closed- or open-loop until then — cosmetic only while bypassed).
+# open-loop avoids repeating it.
+#
+# UPDATE (still 2026-07-19): ENCODER_CPR has now been recalibrated for
+# PIO decode (see its own comment — 3418, bench-measured). Still NOT
+# flipping this to False, though: MAX_RPM below and the per-wheel PID
+# gains further down were tuned against the OLD CPR's derived RPM
+# figures, which no longer apply now that CPR has changed (rpm =
+# vel*60/CPR). Re-run the full-duty open-loop ceiling test for MAX_RPM
+# and re-validate PID gains against it first — only then set False.
 BYPASS_PID = True
 
 # ============================================================
@@ -224,7 +257,7 @@ BENCH_FORCE_VX = None   # None = normal operation (wait for real Twist cmds)
 # startup info message — check `screen` or pico_motor_control.py's
 # first printed line to confirm exactly what's running on the Pico,
 # instead of relying on filenames/download timestamps.
-FIRMWARE_VERSION = "v17_PIO-encoders_BYPASS-PID_CPR-pending-recal"
+FIRMWARE_VERSION = "v18_PIO-encoders_CPR-3418_BYPASS-PID_MAXRPM-pending"
 
 # ---- WHEEL TEST MODE ----------------------------------------
 # Isolates one axle's DRV8835 + PID loop from the other entirely, to
