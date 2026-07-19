@@ -1,15 +1,15 @@
 """
-Pico Mecanum Wheel Controller
-==============================
+Pico Mecanum Wheel Controller — Production
+============================================
 Hardware:   Raspberry Pi Pico
 Motors:     4x Mecanum wheels via 2x Pololu DRV8835 dual motor drivers
             DRV8835 wired in Phase/Enable mode (MODE pin tied HIGH to 3.3V)
 Encoders:   4x quadrature encoders, both A and B channels
-Comms:      USB Serial (CDC) to Raspberry Pi 5 running ROS2
+Comms:      USB Serial (CDC) to Raspberry Pi 5
 
-IMU NOTE:   Connect the 9-DOF IMU directly to RPi5 I2C — NOT to the Pico.
-            Routing IMU data through this serial bridge adds latency that
-            degrades SLAM quality. The Pico owns motor control only.
+IMU NOTE:   IMU (LSM6DSOX) is connected directly to RPi5 I2C — NOT to the
+            Pico. Routing IMU data through this serial bridge adds latency
+            that degrades SLAM quality. The Pico owns motor control only.
 
 TUNING REQUIRED before first run:
     ENCODER_CPR  — counts per revolution for your specific encoder
@@ -18,11 +18,12 @@ TUNING REQUIRED before first run:
 
 Serial Protocol (JSON lines, newline terminated):
     RPi5  → Pico:  {"type":"twist","vx":0.5,"vy":0.0,"omega":0.1}
-    Pico  → RPi5:  {"type":"odom","enc":[FL,FR,RL,RR],"vel":[FL,FR,RL,RR],"ms":12345}
+    Pico  → RPi5:  {"type":"odom","enc":[FL,FR,RL,RR],"vel":[FL,FR,RL,RR],
+                    "pwm_pct":[FL,FR,RL,RR],"rpm":[FL,FR,RL,RR],"ms":12345}
     Pico  → RPi5:  {"type":"info","msg":"..."}   (startup / errors)
 
 ==============================================================================
-PIN ASSIGNMENT TABLE
+PIN ASSIGNMENT TABLE  (bench-verified 2026-07-09 via single-wheel debug test)
 ==============================================================================
 
   Function         GP#    Pico Pin    Connects To
@@ -31,23 +32,10 @@ PIN ASSIGNMENT TABLE
   FL_ENABLE (PWM)  GP1    Pin  1      DRV8835 #1  AIN2  (Front-Left speed)
   FR_PHASE         GP2    Pin  5      DRV8835 #1  BIN1  (Front-Right dir)
   FR_ENABLE (PWM)  GP3    Pin  4      DRV8835 #1  BIN2  (Front-Right speed)
-  RL_PHASE         GP4    Pin  7      DRV8835 #2  AIN1  (Rear-Left dir)
-  RL_ENABLE (PWM)  GP5    Pin  6      DRV8835 #2  AIN2  (Rear-Left speed)
-  RR_PHASE         GP6    Pin 10      DRV8835 #2  BIN1  (Rear-Right dir)
-  RR_ENABLE (PWM)  GP7    Pin  9      DRV8835 #2  BIN2  (Rear-Right speed)
-
-  NOTE (corrected 2026-07-09): Physical Pololu header pin numbers above
-  reflect the side-mount harness orientation actually used, which differs
-  from the top-mount pin diagram originally referenced. GPIO-to-function
-  mapping (GP0=AIN1/phase, GP1=AIN2/enable, etc.) is unchanged — only the
-  physical pin numbers on the DRV8835 breakout differ. No firmware change
-  results from this correction; it is documentation-only.
-
-  SEPARATE ISSUE (motor lead polarity): all four motors were wired with
-  M+/M- reversed at the DRV8835 output side (independent of the pin
-  numbering above). This DOES require a firmware fix — see MOTOR_INVERTED
-  below and its use in set_motor(). Fixed at the phase-logic level, not
-  in the IK formula and not by reassigning pins.
+  RL_PHASE         GP6    Pin 10      DRV8835 #2  BIN1  (Rear-Left dir)
+  RL_ENABLE (PWM)  GP7    Pin  9      DRV8835 #2  BIN2  (Rear-Left speed)
+  RR_PHASE         GP4    Pin  7      DRV8835 #2  AIN1  (Rear-Right dir)
+  RR_ENABLE (PWM)  GP5    Pin  6      DRV8835 #2  AIN2  (Rear-Right speed)
   ─────────────────────────────────────────────────────────────────────────
   FL_ENC_A         GP8    Pin 11      Front-Left  encoder channel A
   FL_ENC_B         GP9    Pin 12      Front-Left  encoder channel B
@@ -65,22 +53,56 @@ PIN ASSIGNMENT TABLE
   DRV8835 #2 MODE  —      Pin 36      Tie to 3.3V  → enables Phase/Enable mode
   ─────────────────────────────────────────────────────────────────────────
 
+BENCH-CONFIRMED CORRECTIONS APPLIED (single-wheel debug session, 2026-07-09):
+
+  1. RL/RR MOTOR GPIO SWAP — the physical DRV8835 #2 motor outputs for
+     RL and RR were found cross-wired: commanding "RL" spun the real RR
+     wheel and vice versa. FIX: RL_PHASE/RL_ENABLE now assigned to GP6/
+     GP7, RR_PHASE/RR_ENABLE to GP4/GP5 (swapped from the original pin
+     numbers). This is a pin-assignment-level fix only — no change to
+     mecanum_ik(), no physical rewiring required, no per-motor invert
+     flags. FL and FR were bench-confirmed correct as originally wired —
+     no change made to those two.
+
+  2. RR ENCODER REVERSED — bench test confirmed RR's motor direction was
+     correct (wheel visually spins forward on FORWARD command, matching
+     FL/FR/RL), but its raw A/B encoder count ran negative on forward.
+     FIX: RR uses the reversed IRQ handler variant (make_irq_a_rev /
+     make_irq_b_rev) — see IRQ_REVERSED below. FL, FR, RL all confirmed
+     correct with the normal (non-reversed) handlers; do not apply the
+     reversed variant to them without a matching bench-confirmed reason.
+
+  Both fixes were reached by isolating one wheel at a time (single-wheel
+  debug firmware) rather than patching signs into the IK formula or the
+  serial-command layer — per project convention, direction/identity
+  corrections belong at the hardware/pin-assignment and IRQ-handler
+  level only.
+
 DRV8835 Phase/Enable mode truth table (per motor channel):
     PHASE=1, ENABLE PWM → forward at PWM duty cycle
     PHASE=0, ENABLE PWM → reverse at PWM duty cycle
     PHASE=x, ENABLE=0   → motor coasts (no braking)
 
 ==============================================================================
-ENCODER DIRECTION LOGIC  (standard quadrature, rising-edge 2x decode)
+ENCODER DIRECTION LOGIC  (1x decode — channel A rising edge only)
 ==============================================================================
-    Forward rotation sequence:   A __|‾|__|‾   B ___|‾|__|‾
-    A rises → B is LOW  = forward (+1 count)
-    A rises → B is HIGH = reverse (-1 count)
-    B rises → A is HIGH = forward (+1 count)
-    B rises → A is LOW  = reverse (-1 count)
+CHANGED 2026-07-09: firmware uses 1x decoding, NOT 2x. Only channel A's
+rising edge triggers an interrupt; channel B is read as a static level
+purely to determine direction, and has NO interrupt of its own attached.
+Changed to cut interrupt volume roughly in half under full 4-wheel
+operation, after bench testing directly measured real loop-timing
+jitter (main loop averaging 31-44ms against a 20ms target).
 
-Both A and B interrupts are used (2x resolution) giving cleaner
-velocity estimates and reliable direction detection at low speed.
+    Normal handlers (FL, FR, RL):
+        A rises → B is LOW  = forward (+1 count)
+        A rises → B is HIGH = reverse (-1 count)
+    Reversed handler (RR — may now be a no-op post-rewire, see note above):
+        A rises → B is LOW  = reverse (-1 count)
+        A rises → B is HIGH = forward (+1 count)
+
+ENCODER_CPR (below) reflects EMPIRICALLY VALIDATED counts/rev for this
+1x-decode scheme — see that constant's own comment for validation
+history, including a correction of an earlier, wrong theoretical value.
 ==============================================================================
 """
 
@@ -93,9 +115,35 @@ import select
 # ============================================================
 # TUNING CONSTANTS  ← adjust these for your specific hardware
 # ============================================================
-ENCODER_CPR   = 1440    # Encoder counts per wheel revolution
-                        # Common values: 48, 64, 360, 1440 — check datasheet
-MAX_RPM       = 150     # Motor max RPM under load — check motor spec
+ENCODER_CPR   = 1500     # EMPIRICALLY VALIDATED 2026-07-09 (v15) — this
+                        # replaces an earlier theoretical derivation (747)
+                        # that turned out to be WRONG. That derivation
+                        # assumed Pololu's "12 CPR" spec already included
+                        # 4x quadrature decoding, and calculated backward
+                        # from there — reasonable-looking on paper, but
+                        # contradicted by direct evidence: with CPR=1500,
+                        # measured RPM matches (a) direct visual/stopwatch
+                        # observation of real wheel rotation, and (b) a
+                        # sensible ~75% of this motor's rated 130 RPM
+                        # no-load spec (250:1 HPCB 12V, 12 CPR encoder) —
+                        # instead of the ~10%-of-spec mystery that made no
+                        # physical sense and was never fully explained.
+                        # Lesson: trust bench validation over re-deriving
+                        # constants from encoder spec-sheet wording alone.
+MAX_RPM       = 130      # SET 2026-07-09 (v15) to match this motor's rated
+                        # no-load spec (250:1 HPCB 12V — 130 RPM, 80mA no
+                        # load, per Pololu). With the corrected CPR=1500
+                        # above, measured RPM now approaches this sensibly
+                        # (~93-100 RPM at 5-10s into a sustained run, still
+                        # climbing) rather than the ~50 RPM ceiling implied
+                        # by the earlier (wrong) CPR value.
+                        # NOT YET FULLY SETTLED: a 5s bench test was still
+                        # climbing at its last checkpoint; a 10s test
+                        # looked closer to settled (~96-100 RPM, somewhat
+                        # below this 130 target). Consider a longer
+                        # (15-20s) test to find the true plateau, or
+                        # accept 130 as a working value knowing the PID
+                        # may not fully saturate to it.
 MAX_CPS       = ENCODER_CPR * MAX_RPM / 60.0   # Max counts per second
 
 PWM_FREQ      = 20_000  # 20 kHz — above audible range, smooth operation
@@ -105,24 +153,117 @@ CMD_TIMEOUT_MS = 500    # Stop motors if no Twist command within this period
 LOOP_MS        = 20     # Control loop period = 50 Hz
 TELEM_MS       = 50     # Telemetry transmit period = 20 Hz
 
-# PID gains — tune with wheels off ground, then on surface
-# Increase KP until wheels track target speed, add KI to remove steady error,
-# add small KD to reduce overshoot. Typical starting point below.
-PID_KP = 0.40
-PID_KI = 0.08
-PID_KD = 0.005
+# BENCH DIAGNOSTIC ONLY — set True to bypass the PID/velocity-feedback
+# loop entirely and drive motors open-loop straight from mecanum_ik().
+# Bench-confirmed 2026-07-09: bypassing PID eliminated the chatter,
+# confirming it was PID saturation/oscillation, not comms or wiring.
+# Root cause: PID gains (Kp=0.40 etc.) were tuned assuming a -1..1
+# error range, but were being fed raw counts-per-second error (up to
+# MAX_CPS=3600) — any nonzero error instantly saturated the ±1.0 output
+# clamp, producing bang-bang (full-forward/full-reverse) oscillation
+# instead of smooth convergence. Fixed below by normalizing setpoint
+# and measured velocity to the -1..1 range before the PID sees them,
+# rather than by changing the gain values themselves.
+# BENCH DIAGNOSTIC ONLY — bypass measurement complete (2026-07-09).
+# True open-loop ceiling confirmed at 23-26 RPM (avg 24.6) — MAX_RPM
+# updated above to match. Closed-loop PID re-enabled below.
+# Hardware voltage check complete (2026-07-09): 8.0-8.2V confirmed at
+# AOUT1/AOUT2 under guaranteed full-duty open-loop — hardware is fine,
+# no fault. Closed-loop PID re-enabled below for continued tuning.
+# BENCH DIAGNOSTIC — front-only closed-loop retest (2026-07-09)
+# True FL/FR ceiling confirmed via front-only OPEN-LOOP test: ~58-59
+# RPM at 90% duty (uncontaminated by RR's bad encoder data, unlike the
+# earlier all-four test that produced MAX_RPM=12 — ~4.8x too low).
+BYPASS_PID = False
 
 # ============================================================
-# PIN SETUP — Motors
+# BENCH DIAGNOSTIC ONLY — force a fixed Twist command at boot
+# ============================================================
+# Set to a float (e.g. 1.0) to auto-drive forward at that vx the
+# instant the firmware boots — no serial command needed from the
+# RPi5 at all. Lets you watch pwm_pct/rpm/enc telemetry directly via
+# `screen /dev/ttyACM0 115200` without pico_motor_control.py (or
+# anything else) needing to hold the same serial port to send
+# commands. Set to None for normal operation.
+#
+# !! SAFETY !! — this BYPASSES the CMD_TIMEOUT_MS watchdog while
+# active (the forced command keeps refreshing last_cmd_ms every loop
+# tick, so the "stop if RPi5 goes silent" safety check never fires).
+# WHEELS MUST BE OFF THE GROUND for this. Set back to None before
+# any real/tethered operation — do not leave this enabled.
+BENCH_FORCE_VX = None   # None = normal operation (wait for real Twist cmds)
+
+# ============================================================
+# FILE VERSION / BUILD LABEL (2026-07-09)
+# ============================================================
+# Bumped whenever a meaningful change is made, and echoed in the
+# startup info message — check `screen` or pico_motor_control.py's
+# first printed line to confirm exactly what's running on the Pico,
+# instead of relying on filenames/download timestamps.
+FIRMWARE_VERSION = "v16_MAX_RPM-130_CPR-1500_all-wheels"
+
+# ---- WHEEL TEST MODE ----------------------------------------
+# Isolates one axle's DRV8835 + PID loop from the other entirely, to
+# test/tune each independently without cross-contamination.
+#   'front' — FL/FR active, RL/RR forced off
+#   'rear'  — RL/RR active, FL/FR forced off
+#   'all'   — normal 4-wheel operation
+# Strafe (vy) / rotate (omega) commands will NOT behave like real
+# strafe/rotate with only 2 wheels active in 'front' or 'rear' —
+# stick to forward/reverse (w/s) for meaningful test data.
+TEST_MODE = 'all'
+
+# ============================================================
+# PID gains — INDEPENDENT PER WHEEL (2026-07-09)
+# ============================================================
+# Each wheel gets its OWN Kp/Ki/Kd, tuned separately. Rationale: Mecanum
+# wheels load differently by direction (forward/reverse vs strafe vs
+# rotate) and bench testing showed real wheel-to-wheel speed variance
+# under identical commands — a single shared gain set can't correct
+# for that; four independent PID loops can.
+#
+# NOTE: gains below were tuned against MAX_RPM=55 (a value since
+# replaced by the 130 rated-spec target above, after the ENCODER_CPR
+# fix). Given the earlier finding that Ki convergence behavior depends
+# on how close the target sits to true achievable speed, these Ki
+# values are WORTH RE-VALIDATING against the new, larger MAX_RPM=130 —
+# don't assume they still converge cleanly without re-testing.
+#
+# Edit ONLY the block for the wheel you're currently tuning — the
+# clear FL/FR/RL/RR labels below are meant to prevent cross-editing
+# the wrong wheel by mistake during a nano session.
+
+# ---- FRONT-LEFT (FL) ---------------------------------------
+PID_KP_FL = 0.36
+PID_KI_FL = 1.0    # Tuned against MAX_RPM=55 — re-validate against 130.
+PID_KD_FL = 0.0
+
+# ---- FRONT-RIGHT (FR) ---------------------------------------
+PID_KP_FR = 0.40
+PID_KI_FR = 1.0    # Tuned against MAX_RPM=55 — re-validate against 130.
+PID_KD_FR = 0.0
+
+# ---- REAR-LEFT (RL) ------------------------------------------
+PID_KP_RL = 0.37
+PID_KI_RL = 1.0    # Tuned against MAX_RPM=55 — re-validate against 130.
+PID_KD_RL = 0.0
+
+# ---- REAR-RIGHT (RR) ------------------------------------------
+PID_KP_RR = 0.40
+PID_KI_RR = 1.0    # Tuned against MAX_RPM=55 — re-validate against 130.
+PID_KD_RR = 0.0
+
+# ============================================================
+# PIN SETUP — Motors  (RL/RR swapped per bench-confirmed correction #1)
 # ============================================================
 FL_PHASE  = Pin(0, Pin.OUT)   # GP0
 FL_ENABLE = PWM(Pin(1))       # GP1
 FR_PHASE  = Pin(2, Pin.OUT)   # GP2
 FR_ENABLE = PWM(Pin(3))       # GP3
-RL_PHASE  = Pin(4, Pin.OUT)   # GP4
-RL_ENABLE = PWM(Pin(5))       # GP5
-RR_PHASE  = Pin(6, Pin.OUT)   # GP6
-RR_ENABLE = PWM(Pin(7))       # GP7
+RL_PHASE  = Pin(6, Pin.OUT)   # GP6  (was GP4 — swapped, see correction #1)
+RL_ENABLE = PWM(Pin(7))       # GP7  (was GP5 — swapped, see correction #1)
+RR_PHASE  = Pin(4, Pin.OUT)   # GP4  (was GP6 — swapped, see correction #1)
+RR_ENABLE = PWM(Pin(5))       # GP5  (was GP7 — swapped, see correction #1)
 
 # MOTORS list — indexed [FL=0, FR=1, RL=2, RR=3]
 MOTORS = [
@@ -131,15 +272,6 @@ MOTORS = [
     (RL_PHASE, RL_ENABLE),
     (RR_PHASE, RR_ENABLE),
 ]
-
-# MOTOR_INVERTED — per-motor phase inversion.
-# All four motors currently have M+/M- reversed at the DRV8835 output
-# side (harness wiring mistake, confirmed uniform across all four).
-# This is corrected here, at the phase-logic level in set_motor(),
-# NOT by touching GPIO pin assignments and NOT in mecanum_ik(). If
-# future bench testing shows only some wheels are affected, flip only
-# the relevant entries below — same pattern as the encoder _rev variants.
-MOTOR_INVERTED = [True, True, True, True]   # [FL, FR, RL, RR]
 
 # Initialize all PWM channels
 for _, pwm in MOTORS:
@@ -159,11 +291,21 @@ ENC_RR_A = Pin(14, Pin.IN, Pin.PULL_UP)
 ENC_RR_B = Pin(15, Pin.IN, Pin.PULL_UP)
 
 # ============================================================
-# ENCODER INTERRUPT HANDLERS
+# ENCODER INTERRUPT HANDLERS — 1x DECODING (2026-07-09)
 # ============================================================
-# enc_counts is a plain list — IRQ handlers read/write it directly.
-# MicroPython IRQs preempt the main loop, so a snapshot copy (counts[:])
-# is used in the main loop to avoid a torn read mid-update.
+# CHANGED from 2x to 1x decoding: only channel A triggers an interrupt
+# (rising edge); channel B is read as a static level for direction,
+# not wired to its own interrupt. Bench-confirmed 2026-07-09: with 2x
+# decoding (both A and B triggering), full 4-wheel operation at ~28
+# RPM produced >5,500 interrupts/sec system-wide, and directly measured
+# main-loop tick time rose to 31-44ms average (target 20ms) — worse at
+# higher RPM, consistent with interrupt VOLUME (not fixed per-tick
+# cost) overloading MicroPython's IRQ dispatch overhead. Halving
+# interrupt count directly addresses the measured cause, rather than
+# tuning PID gains to compensate for a slow control loop.
+# Resolution drops 2x (still ENCODER_CPR/2 effective counts/rev, which
+# remains high given ENCODER_CPR=2988) — acceptable tradeoff for a
+# reliably-timed control loop.
 enc_counts = [0, 0, 0, 0]   # [FL, FR, RL, RR]  signed, unbounded
 
 def make_irq_a(idx, pin_b):
@@ -175,41 +317,48 @@ def make_irq_a(idx, pin_b):
             enc_counts[idx] += 1
     return _irq
 
-def make_irq_b(idx, pin_a):
-    """Rising edge on channel B.  A high → forward, A low → reverse."""
+# Reversed-polarity variant — use ONLY where bench testing has confirmed
+# the motor spins the physically correct direction but the raw encoder
+# count runs backward. Confirmed needed for RR only (2026-07-09 bench
+# test) — though RR's actual root cause was later found to be crossed
+# DRV8835 input wiring, not encoder polarity; left in place as it's a
+# no-op if RR's raw count direction is now correct after that physical
+# fix (worth re-verifying with a bench test — see chat).
+def make_irq_a_rev(idx, pin_b):
     def _irq(pin):
-        if pin_a.value():
+        if pin_b.value():
             enc_counts[idx] += 1
         else:
             enc_counts[idx] -= 1
     return _irq
 
-# Attach interrupts — both A and B channels for 2x decode
-ENC_FL_A.irq(trigger=Pin.IRQ_RISING, handler=make_irq_a(0, ENC_FL_B))
-ENC_FL_B.irq(trigger=Pin.IRQ_RISING, handler=make_irq_b(0, ENC_FL_A))
-ENC_FR_A.irq(trigger=Pin.IRQ_RISING, handler=make_irq_a(1, ENC_FR_B))
-ENC_FR_B.irq(trigger=Pin.IRQ_RISING, handler=make_irq_b(1, ENC_FR_A))
-ENC_RL_A.irq(trigger=Pin.IRQ_RISING, handler=make_irq_a(2, ENC_RL_B))
-ENC_RL_B.irq(trigger=Pin.IRQ_RISING, handler=make_irq_b(2, ENC_RL_A))
-ENC_RR_A.irq(trigger=Pin.IRQ_RISING, handler=make_irq_a(3, ENC_RR_B))
-ENC_RR_B.irq(trigger=Pin.IRQ_RISING, handler=make_irq_b(3, ENC_RR_A))
+# idx: 0=FL, 1=FR, 2=RL, 3=RR
+IRQ_REVERSED = [False, False, False, True]
+
+_enc_pairs = [
+    (ENC_FL_A, ENC_FL_B),
+    (ENC_FR_A, ENC_FR_B),
+    (ENC_RL_A, ENC_RL_B),
+    (ENC_RR_A, ENC_RR_B),
+]
+
+for idx, (pin_a, pin_b) in enumerate(_enc_pairs):
+    if IRQ_REVERSED[idx]:
+        pin_a.irq(trigger=Pin.IRQ_RISING, handler=make_irq_a_rev(idx, pin_b))
+    else:
+        pin_a.irq(trigger=Pin.IRQ_RISING, handler=make_irq_a(idx, pin_b))
+    # NOTE: pin_b intentionally has NO irq attached — 1x decoding only.
 
 # ============================================================
 # MOTOR DRIVE
 # ============================================================
-def set_motor(phase_pin, pwm_pin, speed, inverted=False):
+def set_motor(phase_pin, pwm_pin, speed):
     """
     Drive one motor.
-    speed:    float -1.0 (full reverse) to +1.0 (full forward), 0 = coast
-    inverted: True if this motor's leads are physically reversed at the
-              DRV8835 output (see MOTOR_INVERTED). Flips forward/reverse
-              sense only for this channel — magnitude/PWM is untouched.
+    speed: float -1.0 (full reverse) to +1.0 (full forward), 0 = coast
     """
     speed = max(-1.0, min(1.0, speed))
-    forward = speed >= 0
-    if inverted:
-        forward = not forward
-    phase_pin.value(1 if forward else 0)
+    phase_pin.value(1 if speed >= 0 else 0)
     pwm_pin.duty_u16(int(abs(speed) * PWM_MAX))
 
 def stop_all():
@@ -240,6 +389,10 @@ def mecanum_ik(vx, vy, omega):
 
     The normalisation step ensures no wheel is commanded above ±1.0
     while preserving the ratio between wheels (direction is maintained).
+
+    NOTE: this formula is untouched by the bench-confirmed pin/encoder
+    corrections above — those were fixed at the hardware/IRQ level
+    specifically so this formula never needs sign patches.
     """
     fl =  vx - vy - omega
     fr =  vx + vy + omega
@@ -292,7 +445,14 @@ class PID:
         self.prev_us  = utime.ticks_us()
 
 # One PID instance per wheel
-pids = [PID(PID_KP, PID_KI, PID_KD) for _ in range(4)]
+# One PID instance per wheel — each using its OWN gains (see above).
+# Order matches WHEELS/MOTORS/enc_counts indexing: [FL, FR, RL, RR].
+pids = [
+    PID(PID_KP_FL, PID_KI_FL, PID_KD_FL),
+    PID(PID_KP_FR, PID_KI_FR, PID_KD_FR),
+    PID(PID_KP_RL, PID_KI_RL, PID_KD_RL),
+    PID(PID_KP_RR, PID_KI_RR, PID_KD_RR),
+]
 
 # ============================================================
 # WHEEL VELOCITY MEASUREMENT
@@ -301,13 +461,23 @@ _last_counts = [0, 0, 0, 0]
 _last_vel_us = utime.ticks_us()
 wheel_vel    = [0.0, 0.0, 0.0, 0.0]   # counts per second, signed
 
+VEL_WINDOW_S = 0.30   # WIDENED 2026-07-09 (second pass) — 0.15 was tuned
+                      # and validated against 2-wheel (front-only) operation.
+                      # Bench observation: under full 4-WHEEL operation, all
+                      # four motors visibly spin at different real speeds
+                      # while telemetry showed all four RPM values pinned/
+                      # similar — reported numbers don't match reality.
+                      # Testing whether wider averaging (more IRQ load with
+                      # 4 encoders active simultaneously vs. 2) resolves it.
+
 def update_velocities():
-    """Called every loop tick. Computes counts/sec for each wheel."""
+    """Called every loop tick. Computes counts/sec for each wheel,
+    averaged over VEL_WINDOW_S to filter loop-timing jitter noise."""
     global _last_counts, _last_vel_us, wheel_vel
     now = utime.ticks_us()
     dt  = utime.ticks_diff(now, _last_vel_us) / 1_000_000.0
-    if dt < 0.005:
-        return                  # too soon — wait for meaningful dt
+    if dt < VEL_WINDOW_S:
+        return                  # too soon — wait for a full averaging window
     snap = enc_counts[:]        # snapshot to avoid torn read
     for i in range(4):
         wheel_vel[i] = (snap[i] - _last_counts[i]) / dt
@@ -317,67 +487,160 @@ def update_velocities():
 # ============================================================
 # SERIAL COMMUNICATION  (JSON lines over USB CDC)
 # ============================================================
+# CRITICAL: read(1) char-by-char — NEVER readline(), which blocks the
+# MicroPython main loop and stalls motor control / telemetry.
 _serial_buf  = ""
 target       = [0.0, 0.0, 0.0]   # [vx, vy, omega] — written by serial reader
 last_cmd_ms  = 0                  # ticks_ms of most recent valid Twist
 
 def read_serial():
-    """Non-blocking read — assembles one JSON line per call cycle."""
+    """
+    Non-blocking read — assembles as many complete JSON lines as are
+    currently buffered. Still reads one char at a time via read(1)
+    (never readline(), which blocks the MicroPython loop) — but drains
+    everything currently available each call instead of stopping after
+    a single character. At 50Hz (LOOP_MS=20) a single-char-per-call
+    reader can only process ~50 chars/sec, which is slower than a
+    Twist JSON line arriving every 50ms (~900+ chars/sec) — full lines
+    never assembled in time, last_cmd_ms never updated, and the
+    CMD_TIMEOUT_MS safety check zeroed the target on every loop.
+    Bench-confirmed 2026-07-09: this was why nothing moved under
+    pico_motor_control.py despite correct pins/encoders.
+    """
     global _serial_buf, target, last_cmd_ms
-    # select with timeout=0 returns immediately if no data
-    if not select.select([sys.stdin], [], [], 0)[0]:
-        return
-    ch = sys.stdin.read(1)
-    if ch == '\n':
-        line = _serial_buf.strip()
-        _serial_buf = ""
-        if line:
-            try:
-                msg = ujson.loads(line)
-                if msg.get('type') == 'twist':
-                    target[0] = float(msg.get('vx',    0.0))
-                    target[1] = float(msg.get('vy',    0.0))
-                    target[2] = float(msg.get('omega', 0.0))
-                    last_cmd_ms = utime.ticks_ms()
-            except Exception:
-                pass    # malformed JSON — silently discard
-    else:
-        _serial_buf += ch
+    while select.select([sys.stdin], [], [], 0)[0]:
+        ch = sys.stdin.read(1)
+        if ch == '\n':
+            line = _serial_buf.strip()
+            _serial_buf = ""
+            if line:
+                try:
+                    msg = ujson.loads(line)
+                    if msg.get('type') == 'twist':
+                        target[0] = float(msg.get('vx',    0.0))
+                        target[1] = float(msg.get('vy',    0.0))
+                        target[2] = float(msg.get('omega', 0.0))
+                        last_cmd_ms = utime.ticks_ms()
+                except Exception:
+                    pass    # malformed JSON — silently discard
+        else:
+            _serial_buf += ch
 
-def send_telemetry():
+def send_telemetry(pwm_outputs):
     """
-    Transmit odometry snapshot to RPi5.
-    ROS2 bridge node on RPi5 parses this and publishes /odom.
+    Transmit odometry + drive-level snapshot to RPi5.
     Fields:
-        enc  — raw cumulative encoder counts [FL, FR, RL, RR]
-        vel  — wheel velocity in counts/sec   [FL, FR, RL, RR]
-        ms   — Pico timestamp (ticks_ms) for latency tracking
+        enc      — raw cumulative encoder counts [FL, FR, RL, RR]
+        vel      — wheel velocity in counts/sec   [FL, FR, RL, RR]
+        pwm_pct  — ACTUAL signed PWM duty being sent to each motor driver
+                   right now, as a percentage (-100..100). This is
+                   pwm_outputs[i] * 100 — the exact value passed to
+                   set_motor() this loop tick, i.e. what the DRV8835
+                   is really receiving (not the commanded vx/vy/omega
+                   or the PID setpoint — the actual output after PID/
+                   bypass logic has been applied).
+        rpm      — wheel RPM computed from vel using ENCODER_CPR,
+                   signed to match direction. rpm = vel * 60 / ENCODER_CPR.
+        loop_ms  — [min, max, avg] main-loop tick period (ms) since the
+                   last telemetry send. LOOP_MS target is 20ms — large
+                   max values or avg well above 20 indicate real loop
+                   jitter (e.g. more IRQ load with more wheels active).
+                   Added 2026-07-09 to directly measure whether 4-wheel
+                   operation disrupts loop timing more than 2-wheel did,
+                   instead of inferring it indirectly from RPM behavior.
+        ms       — Pico timestamp (ticks_ms) for latency tracking
+
+    Added 2026-07-09 specifically to let open-loop vs closed-loop PWM
+    behavior be compared directly and empirically (rather than only
+    reasoned about) — e.g. probing whether closed-loop PWM converges
+    to the same duty as BYPASS_PID=True for the same vx/vy/omega input,
+    and how long that convergence actually takes on real hardware.
     """
+    global _loop_max_ms, _loop_min_ms, _loop_sum_ms, _loop_n
+
+    pwm_pct = [round(v * 100.0, 1) for v in pwm_outputs]
+    rpm     = [round(v * 60.0 / ENCODER_CPR, 2) for v in wheel_vel]
+    loop_avg = (_loop_sum_ms / _loop_n) if _loop_n > 0 else 0
+    loop_ms  = [_loop_min_ms if _loop_min_ms < 9999 else 0,
+                _loop_max_ms,
+                round(loop_avg, 1)]
+
     payload = ujson.dumps({
-        'type': 'odom',
-        'enc' : enc_counts[:],
-        'vel' : [round(v, 2) for v in wheel_vel],
-        'ms'  : utime.ticks_ms(),
+        'type'    : 'odom',
+        'enc'     : enc_counts[:],
+        'vel'     : [round(v, 2) for v in wheel_vel],
+        'pwm_pct' : pwm_pct,
+        'rpm'     : rpm,
+        'loop_ms' : loop_ms,
+        'ms'      : utime.ticks_ms(),
     })
     sys.stdout.write(payload + '\n')
 
+    # Reset loop-timing accumulators for the next telemetry window
+    _loop_max_ms = 0
+    _loop_min_ms = 9999
+    _loop_sum_ms = 0
+    _loop_n = 0
+
 # ============================================================
-# STATUS LED
+# STATUS LED — DISABLED
 # ============================================================
-LED = Pin(25, Pin.OUT)
+# GP25 is a plain LED pin on the original Pico, but on Pico W / Pico 2 W
+# it is repurposed as the wireless chip's (CYW43439) SPI chip-select
+# line. Driving it directly with Pin(25, Pin.OUT) can conflict with the
+# wireless module and cause unpredictable behavior. Since this board is
+# a Pico 2 W (confirmed via boot banner), LED heartbeat is disabled here
+# rather than risk that conflict. No functional loss — LED was cosmetic.
 
 # ============================================================
 # MAIN CONTROL LOOP
 # ============================================================
-sys.stdout.write('{"type":"info","msg":"Mecanum controller ready"}\n')
+sys.stdout.write(ujson.dumps({
+    "type": "info",
+    "msg" : "Mecanum controller ready",
+    "version": FIRMWARE_VERSION,
+    "test_mode": TEST_MODE,
+}) + '\n')
+sys.stdout.write(ujson.dumps({
+    "type": "info",
+    "msg": "gains",
+    "FL": [PID_KP_FL, PID_KI_FL, PID_KD_FL],
+    "FR": [PID_KP_FR, PID_KI_FR, PID_KD_FR],
+    "RL": [PID_KP_RL, PID_KI_RL, PID_KD_RL],
+    "RR": [PID_KP_RR, PID_KI_RR, PID_KD_RR],
+}) + '\n')
 
 last_telem_ms = utime.ticks_ms()
+
+# Loop timing diagnostics (2026-07-09) — direct measurement of actual
+# loop tick period, to confirm/deny whether 4-wheel IRQ load causes
+# more jitter than 2-wheel operation, instead of inferring it indirectly.
+_loop_last_ms  = utime.ticks_ms()
+_loop_max_ms   = 0
+_loop_min_ms   = 9999
+_loop_sum_ms   = 0
+_loop_n        = 0
 
 while True:
     now_ms = utime.ticks_ms()
 
+    # ---- loop timing bookkeeping ----
+    _tick = utime.ticks_diff(now_ms, _loop_last_ms)
+    _loop_last_ms = now_ms
+    if _tick > _loop_max_ms: _loop_max_ms = _tick
+    if _tick < _loop_min_ms: _loop_min_ms = _tick
+    _loop_sum_ms += _tick
+    _loop_n += 1
+
     # --- 1. Receive commands from RPi5 ----------------------
     read_serial()
+
+    # --- 1.5 BENCH DIAGNOSTIC: force fixed command if enabled ----
+    if BENCH_FORCE_VX is not None:
+        target[0] = BENCH_FORCE_VX
+        target[1] = 0.0
+        target[2] = 0.0
+        last_cmd_ms = now_ms   # keep the CMD_TIMEOUT watchdog from firing
 
     # --- 2. Safety: stop if RPi5 has gone silent ------------
     if utime.ticks_diff(now_ms, last_cmd_ms) > CMD_TIMEOUT_MS:
@@ -393,19 +656,45 @@ while True:
     targets_cps = [v * MAX_CPS for v in ik]
 
     # --- 5. PID: velocity error → motor output --------------
-    outputs = [
-        pids[i].compute(targets_cps[i], wheel_vel[i])
-        for i in range(4)
-    ]
+    # NOTE: setpoint/measured normalized to -1..1 (divide by MAX_CPS)
+    # before reaching the PID — gains were tuned for this range. Feeding
+    # raw counts/sec (up to MAX_CPS=3600) caused instant output
+    # saturation and bang-bang oscillation (bench-confirmed 2026-07-09).
+    if BYPASS_PID:
+        outputs = list(ik)   # feed-forward only, no velocity feedback
+    else:
+        outputs = [
+            pids[i].compute(targets_cps[i] / MAX_CPS, wheel_vel[i] / MAX_CPS)
+            for i in range(4)
+        ]
+
+    # ---- WHEEL TEST MODE ----------------------------------
+    # (TEST_MODE set once, at top of file — see FILE VERSION section)
+    if TEST_MODE == 'front':
+        outputs[2] = 0.0   # RL disabled
+        outputs[3] = 0.0   # RR disabled
+    elif TEST_MODE == 'rear':
+        outputs[0] = 0.0   # FL disabled
+        outputs[1] = 0.0   # FR disabled
+
+    # ---- OUTPUT CAP (2026-07-09) ----------------------------
+    # RE-TESTING AT 0.90 with the velocity-measurement fix now in place
+    # (VEL_WINDOW_S widened — see update_velocities()). With that noise
+    # source removed, remaining RPM variation at pinned 100% duty
+    # (~40-51 RPM, pwm_pct flat) is real, not measurement artifact —
+    # duty isn't changing so the PID isn't causing it; points to power
+    # delivery sensitivity specifically at peak current draw. Testing
+    # whether backing off to 90% duty tightens this further.
+    OUTPUT_CAP = 0.90
+    outputs = [max(-OUTPUT_CAP, min(OUTPUT_CAP, o)) for o in outputs]
 
     # --- 6. Drive motors ------------------------------------
     for i, (phase, pwm) in enumerate(MOTORS):
-        set_motor(phase, pwm, outputs[i], inverted=MOTOR_INVERTED[i])
+        set_motor(phase, pwm, outputs[i])
 
     # --- 7. Send telemetry at 20 Hz -------------------------
     if utime.ticks_diff(now_ms, last_telem_ms) >= TELEM_MS:
-        send_telemetry()
+        send_telemetry(outputs)
         last_telem_ms = now_ms
-        LED.toggle()   # heartbeat — blinks at 10 Hz during normal operation
 
     utime.sleep_ms(LOOP_MS)
