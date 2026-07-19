@@ -1,0 +1,10 @@
+venv/
+__pycache__/
+.claude/settings.local.json
+*.pyc
+libcamera/build/
+rpicam-apps/build/
+cam_test/
+.lgd-nfy0
+^C
+w
