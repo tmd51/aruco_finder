@@ -252,13 +252,18 @@ TELEM_MS       = 50     # Telemetry transmit period = 20 Hz
 # ceiling test clean (zero stalls, all 4 wheels plateaued normally),
 # and MAX_RPM above is now recalibrated too (92, from that clean run).
 #
-# STILL not flipping this to False: the per-wheel PID gains further
-# down were tuned against the OLD CPR/MAX_RPM's derived figures, which
-# no longer apply now that both have changed (targets_cps and the
-# normalized PID error both scale with MAX_CPS = CPR*MAX_RPM/60).
-# Re-validate PID gains against the new values first — only then set
-# False, incrementally, watching for saturation/oscillation.
-BYPASS_PID = True
+# UPDATE (still 2026-07-19, later still): flipping to False for a
+# cautious closed-loop test. Reasoning: the PID error fed to compute()
+# is ALREADY normalized by MAX_CPS on both sides (targets_cps[i]/MAX_CPS,
+# wheel_vel[i]/MAX_CPS — see step 5 in the main loop below), so the
+# gains operate on a dimensionless -1..1 error regardless of what
+# MAX_CPS numerically is; that's exactly what makes them plausibly
+# portable across the CPR/MAX_RPM change rather than automatically
+# invalid. Testing empirically (wheels off ground) rather than assuming
+# either way — watching pwm_pct/rpm telemetry for the known bang-bang
+# saturation signature from the original incident. Revert to True
+# immediately if that shows up.
+BYPASS_PID = False
 
 # ============================================================
 # BENCH DIAGNOSTIC ONLY — force a fixed Twist command at boot
@@ -284,7 +289,7 @@ BENCH_FORCE_VX = None   # None = normal operation (wait for real Twist cmds)
 # startup info message — check `screen` or pico_motor_control.py's
 # first printed line to confirm exactly what's running on the Pico,
 # instead of relying on filenames/download timestamps.
-FIRMWARE_VERSION = "v19_PIO-nonblocking_dual-block_MAXRPM-pending"
+FIRMWARE_VERSION = "v20_closed-loop-PID-retest_CPR-3418_MAXRPM-92"
 
 # ---- WHEEL TEST MODE ----------------------------------------
 # Isolates one axle's DRV8835 + PID loop from the other entirely, to
