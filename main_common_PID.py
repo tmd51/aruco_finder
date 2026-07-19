@@ -12,7 +12,13 @@ IMU NOTE:   IMU (LSM6DSOX) is connected directly to RPi5 I2C — NOT to the
             that degrades SLAM quality. The Pico owns motor control only.
 
 TUNING REQUIRED before first run:
-    ENCODER_CPR  — counts per revolution for your specific encoder
+    ENCODER_CPR  — counts per revolution for your specific encoder.
+                   PENDING RECALIBRATION as of 2026-07-19 — the value
+                   below was empirically validated against 1x IRQ
+                   decoding, which this file no longer uses (see PIO
+                   QUADRATURE ENCODERS section below). BYPASS_PID is
+                   forced True below until this is re-measured — don't
+                   flip it back without a fresh bench calibration.
     MAX_RPM      — maximum RPM of your motors under load
     PID_KP/KI/KD — start with defaults, tune on bench with wheels off ground
 
@@ -84,8 +90,14 @@ DRV8835 Phase/Enable mode truth table (per motor channel):
     PHASE=x, ENABLE=0   → motor coasts (no braking)
 
 ==============================================================================
-ENCODER DIRECTION LOGIC  (1x decode — channel A rising edge only)
+ENCODER DIRECTION LOGIC  (1x decode — channel A rising edge only) [SUPERSEDED]
 ==============================================================================
+SUPERSEDED 2026-07-19 — see "PIO QUADRATURE ENCODERS" in the code below
+(just above the `encoders = [...]` list) for the scheme actually in use
+now: hardware PIO decode, not a GPIO interrupt at all. Kept here for
+history — this section documents what 1x decoding replaced 2x with, and
+why, as one step in the same debugging chain that PIO decode continues.
+
 CHANGED 2026-07-09: firmware uses 1x decoding, NOT 2x. Only channel A's
 rising edge triggers an interrupt; channel B is read as a static level
 purely to determine direction, and has NO interrupt of its own attached.
@@ -107,6 +119,8 @@ history, including a correction of an earlier, wrong theoretical value.
 """
 
 from machine import Pin, PWM
+from array import array
+import rp2
 import utime
 import ujson
 import sys
@@ -174,7 +188,17 @@ TELEM_MS       = 50     # Telemetry transmit period = 20 Hz
 # True FL/FR ceiling confirmed via front-only OPEN-LOOP test: ~58-59
 # RPM at 90% duty (uncontaminated by RR's bad encoder data, unlike the
 # earlier all-four test that produced MAX_RPM=12 — ~4.8x too low).
-BYPASS_PID = False
+#
+# FORCED BACK TO True (2026-07-19) — switching encoder decode from 1x
+# IRQ to PIO (see PIO QUADRATURE ENCODERS below) changes how many raw
+# ticks correspond to one wheel revolution, so ENCODER_CPR/MAX_CPS
+# below are stale until re-measured against the new decode. Feeding a
+# wrong MAX_CPS into the PID normalization is exactly the saturation
+# bug already diagnosed once this session (see note above) — staying
+# open-loop avoids repeating it. Do not set False until ENCODER_CPR has
+# been recalibrated for PIO decode (rpm telemetry is similarly stale
+# under closed- or open-loop until then — cosmetic only while bypassed).
+BYPASS_PID = True
 
 # ============================================================
 # BENCH DIAGNOSTIC ONLY — force a fixed Twist command at boot
@@ -200,7 +224,7 @@ BENCH_FORCE_VX = None   # None = normal operation (wait for real Twist cmds)
 # startup info message — check `screen` or pico_motor_control.py's
 # first printed line to confirm exactly what's running on the Pico,
 # instead of relying on filenames/download timestamps.
-FIRMWARE_VERSION = "v16_MAX_RPM-130_CPR-1500_all-wheels"
+FIRMWARE_VERSION = "v17_PIO-encoders_BYPASS-PID_CPR-pending-recal"
 
 # ---- WHEEL TEST MODE ----------------------------------------
 # Isolates one axle's DRV8835 + PID loop from the other entirely, to
@@ -291,63 +315,104 @@ ENC_RR_A = Pin(14, Pin.IN, Pin.PULL_UP)
 ENC_RR_B = Pin(15, Pin.IN, Pin.PULL_UP)
 
 # ============================================================
-# ENCODER INTERRUPT HANDLERS — 1x DECODING (2026-07-09)
+# PIO QUADRATURE ENCODERS  (added 2026-07-19)
 # ============================================================
-# CHANGED from 2x to 1x decoding: only channel A triggers an interrupt
-# (rising edge); channel B is read as a static level for direction,
-# not wired to its own interrupt. Bench-confirmed 2026-07-09: with 2x
-# decoding (both A and B triggering), full 4-wheel operation at ~28
-# RPM produced >5,500 interrupts/sec system-wide, and directly measured
-# main-loop tick time rose to 31-44ms average (target 20ms) — worse at
-# higher RPM, consistent with interrupt VOLUME (not fixed per-tick
-# cost) overloading MicroPython's IRQ dispatch overhead. Halving
-# interrupt count directly addresses the measured cause, rather than
-# tuning PID gains to compensate for a slow control loop.
-# Resolution drops 2x (still ENCODER_CPR/2 effective counts/rev, which
-# remains high given ENCODER_CPR=2988) — acceptable tradeoff for a
-# reliably-timed control loop.
-enc_counts = [0, 0, 0, 0]   # [FL, FR, RL, RR]  signed, unbounded
+# Replaces the GPIO-interrupt decode above (both the original 2x and
+# the 2026-07-09 1x mitigation) with hardware PIO state machines — one
+# per wheel, four total (PIO0 has 4 independent state machines; PIO1's
+# 4 more are unused/free). The PIO block continuously samples the A/B
+# pin pair in silicon and only pushes to its own hardware RX FIFO on a
+# real transition; that FIFO exists independent of CPU load, so nothing
+# is lost even if the main loop is busy — unlike GPIO IRQs, whose
+# dispatch overhead was the measured cause of the 31-44ms loop jitter
+# noted above. Python's ISR (below) just drains the FIFO; it can run
+# late without losing data.
+#
+# Bench-validated 2026-07-19: single wheel, continuous PIO-decoded
+# spin, automated (non-stopwatch) capture — rock-steady ~2,264
+# counts/sec over 20s with ~1% jitter, zero missed/duplicate counts.
+# See pio_continuous_run.py in ~/Downloads for the standalone test this
+# is adapted from.
+#
+# Decoder algorithm is VERBATIM from peterhinch/micropython-samples
+# (MIT License):
+# https://github.com/peterhinch/micropython-samples/blob/master/encoders/encoder_rp2.py
+def make_isr(pos):
+    old_x = array("i", (0,))
 
-def make_irq_a(idx, pin_b):
-    """Rising edge on channel A.  B low → forward, B high → reverse."""
-    def _irq(pin):
-        if pin_b.value():
-            enc_counts[idx] -= 1
-        else:
-            enc_counts[idx] += 1
-    return _irq
+    @micropython.viper
+    def isr(sm):
+        i = ptr32(pos)
+        p = ptr32(old_x)
+        while sm.rx_fifo():
+            v: int = int(sm.get()) & 3
+            x: int = v & 1
+            y: int = v >> 1
+            s: int = 1 if (x ^ y) else -1
+            i[0] = i[0] + (s if (x ^ p[0]) else (0 - s))
+            p[0] = x
+    return isr
 
-# Reversed-polarity variant — use ONLY where bench testing has confirmed
-# the motor spins the physically correct direction but the raw encoder
-# count runs backward. Confirmed needed for RR only (2026-07-09 bench
-# test) — though RR's actual root cause was later found to be crossed
-# DRV8835 input wiring, not encoder polarity; left in place as it's a
-# no-op if RR's raw count direction is now correct after that physical
-# fix (worth re-verifying with a bench test — see chat).
-def make_irq_a_rev(idx, pin_b):
-    def _irq(pin):
-        if pin_b.value():
-            enc_counts[idx] += 1
-        else:
-            enc_counts[idx] -= 1
-    return _irq
 
-# idx: 0=FL, 1=FR, 2=RL, 3=RR
-IRQ_REVERSED = [False, False, False, True]
+class Encoder:
+    def __init__(self, sm_no, base_pin):
+        self._pos = array("i", (0,))
+        self.sm = rp2.StateMachine(sm_no, self.pio_quadrature, in_base=base_pin)
+        self.sm.irq(make_isr(self._pos))
+        self.sm.exec("set(y, 99)")
+        self.sm.active(1)
 
-_enc_pairs = [
-    (ENC_FL_A, ENC_FL_B),
-    (ENC_FR_A, ENC_FR_B),
-    (ENC_RL_A, ENC_RL_B),
-    (ENC_RR_A, ENC_RR_B),
+    @rp2.asm_pio()
+    def pio_quadrature(in_init=rp2.PIO.IN_LOW):
+        wrap_target()
+        label("again")
+        in_(pins, 2)
+        mov(x, isr)
+        jmp(x_not_y, "push_data")
+        mov(isr, null)
+        jmp("again")
+        label("push_data")
+        push()
+        irq(block, rel(0))
+        mov(y, x)
+        wrap()
+
+    def value(self):
+        return self._pos[0]
+
+
+# One state machine per wheel. base_pin is each wheel's A channel; B is
+# implicitly base_pin+1 (`in_(pins, 2)` samples 2 consecutive physical
+# GPIOs starting at base_pin) — matches this project's existing A/B
+# wiring (e.g. FL: GP8=A, GP9=B). Both A and B pins were already
+# configured with PULL_UP above, BEFORE this section, and must never be
+# touched again: bench-confirmed 2026-07-19 (see pio_quad_test(2).py in
+# ~/Downloads) that re-instantiating a machine.Pin for the B pin AFTER
+# the state machine exists silently unclaims it from PIO's automatic
+# 2-pin claim, breaking B-channel decode.
+encoders = [
+    Encoder(0, ENC_FL_A),
+    Encoder(1, ENC_FR_A),
+    Encoder(2, ENC_RL_A),
+    Encoder(3, ENC_RR_A),
 ]
 
-for idx, (pin_a, pin_b) in enumerate(_enc_pairs):
-    if IRQ_REVERSED[idx]:
-        pin_a.irq(trigger=Pin.IRQ_RISING, handler=make_irq_a_rev(idx, pin_b))
-    else:
-        pin_a.irq(trigger=Pin.IRQ_RISING, handler=make_irq_a(idx, pin_b))
-    # NOTE: pin_b intentionally has NO irq attached — 1x decoding only.
+# Carried over from the old IRQ_REVERSED flag — same bench finding (RR's
+# raw count ran backward relative to its confirmed-correct motor
+# direction). PIO samples the same physical A/B signals the IRQ
+# handlers did, so the same per-wheel sign correction should still
+# apply, but — same caveat noted on the old flag — RR's root cause was
+# later traced to crossed DRV8835 wiring rather than encoder polarity,
+# so this may now be a no-op. WORTH RE-VERIFYING on the bench now that
+# the decode method has changed, not assumed to carry over automatically.
+ENCODER_INVERTED = [False, False, False, True]   # [FL, FR, RL, RR]
+
+def read_enc_counts():
+    """Fresh signed count snapshot [FL, FR, RL, RR], sign-corrected."""
+    return [
+        -encoders[i].value() if ENCODER_INVERTED[i] else encoders[i].value()
+        for i in range(4)
+    ]
 
 # ============================================================
 # MOTOR DRIVE
@@ -446,7 +511,7 @@ class PID:
 
 # One PID instance per wheel
 # One PID instance per wheel — each using its OWN gains (see above).
-# Order matches WHEELS/MOTORS/enc_counts indexing: [FL, FR, RL, RR].
+# Order matches MOTORS/encoders indexing: [FL, FR, RL, RR].
 pids = [
     PID(PID_KP_FL, PID_KI_FL, PID_KD_FL),
     PID(PID_KP_FR, PID_KI_FR, PID_KD_FR),
@@ -478,7 +543,7 @@ def update_velocities():
     dt  = utime.ticks_diff(now, _last_vel_us) / 1_000_000.0
     if dt < VEL_WINDOW_S:
         return                  # too soon — wait for a full averaging window
-    snap = enc_counts[:]        # snapshot to avoid torn read
+    snap = read_enc_counts()    # fresh snapshot, sign-corrected
     for i in range(4):
         wheel_vel[i] = (snap[i] - _last_counts[i]) / dt
         _last_counts[i] = snap[i]
@@ -567,7 +632,7 @@ def send_telemetry(pwm_outputs):
 
     payload = ujson.dumps({
         'type'    : 'odom',
-        'enc'     : enc_counts[:],
+        'enc'     : read_enc_counts(),
         'vel'     : [round(v, 2) for v in wheel_vel],
         'pwm_pct' : pwm_pct,
         'rpm'     : rpm,
