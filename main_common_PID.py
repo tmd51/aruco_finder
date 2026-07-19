@@ -14,12 +14,13 @@ IMU NOTE:   IMU (LSM6DSOX) is connected directly to RPi5 I2C — NOT to the
 TUNING REQUIRED before first run:
     ENCODER_CPR  — counts per revolution for your specific encoder.
                    RECALIBRATED 2026-07-19 for PIO decode (3418, see
-                   that constant's own comment for method/data). MAX_RPM
-                   and the per-wheel PID gains below are still tuned
-                   against the OLD CPR's derived RPM figures, though —
-                   don't set BYPASS_PID back to False until those are
-                   re-validated too (see BYPASS_PID's own comment).
-    MAX_RPM      — maximum RPM of your motors under load
+                   that constant's own comment for method/data).
+    MAX_RPM      — maximum RPM of your motors under load. RECALIBRATED
+                   2026-07-19 for PIO decode (92, see that constant's
+                   own comment). The per-wheel PID gains below are
+                   still tuned against the OLD CPR/MAX_RPM's derived
+                   figures — don't set BYPASS_PID back to False until
+                   those are re-validated too (see BYPASS_PID's comment).
     PID_KP/KI/KD — start with defaults, tune on bench with wheels off ground
 
 Serial Protocol (JSON lines, newline terminated):
@@ -171,7 +172,23 @@ ENCODER_CPR   = 3418     # RECALIBRATED 2026-07-19 (v18) for PIO decode — the
                         # physical sense and was never fully explained.
                         # Lesson: trust bench validation over re-deriving
                         # constants from encoder spec-sheet wording alone.
-MAX_RPM       = 130      # SET 2026-07-09 (v15) to match this motor's rated
+MAX_RPM       = 92       # RECALIBRATED 2026-07-19 (v19) for PIO decode +
+                        # the FIFO-overflow fix (see ENCODER_CPR and the
+                        # encoders list comments). Method: all 4 wheels
+                        # driven together open-loop at 90% duty (matches
+                        # OUTPUT_CAP — this is the real achievable ceiling,
+                        # not a theoretical 100%-duty number) for 22s.
+                        # Steady-state window t>=10s: FL 93.9, FR 90.6,
+                        # RL 92.9, RR 89.0 rpm (mean 91.6, all std <2) —
+                        # clean plateau reached within ~1s, zero stalls
+                        # anywhere in the run (this same test is what
+                        # surfaced and then validated the fix for the
+                        # PIO FIFO-overflow bug). Used the rounded average;
+                        # per-wheel PID gains are what compensate for the
+                        # ~5 rpm wheel-to-wheel spread, not this constant.
+                        #
+                        # ---- historical value, superseded above ----
+                        # SET 2026-07-09 (v15) to match this motor's rated
                         # no-load spec (250:1 HPCB 12V — 130 RPM, 80mA no
                         # load, per Pololu). With the corrected CPR=1500
                         # above, measured RPM now approaches this sensibly
@@ -225,12 +242,22 @@ TELEM_MS       = 50     # Telemetry transmit period = 20 Hz
 # open-loop avoids repeating it.
 #
 # UPDATE (still 2026-07-19): ENCODER_CPR has now been recalibrated for
-# PIO decode (see its own comment — 3418, bench-measured). Still NOT
-# flipping this to False, though: MAX_RPM below and the per-wheel PID
-# gains further down were tuned against the OLD CPR's derived RPM
-# figures, which no longer apply now that CPR has changed (rpm =
-# vel*60/CPR). Re-run the full-duty open-loop ceiling test for MAX_RPM
-# and re-validate PID gains against it first — only then set False.
+# PIO decode (see its own comment — 3418, bench-measured).
+#
+# UPDATE (still 2026-07-19, later): that first MAX_RPM ceiling test
+# surfaced a real bug (see FIFO-OVERFLOW FIX note above `encoders =
+# [...]`) — RL/RR silently froze at 0 rpm under sustained high-duty
+# 4-wheel load while still physically spinning. Fixed the PIO push/irq
+# blocking behavior and split encoders across PIO0/PIO1, re-ran the
+# ceiling test clean (zero stalls, all 4 wheels plateaued normally),
+# and MAX_RPM above is now recalibrated too (92, from that clean run).
+#
+# STILL not flipping this to False: the per-wheel PID gains further
+# down were tuned against the OLD CPR/MAX_RPM's derived figures, which
+# no longer apply now that both have changed (targets_cps and the
+# normalized PID error both scale with MAX_CPS = CPR*MAX_RPM/60).
+# Re-validate PID gains against the new values first — only then set
+# False, incrementally, watching for saturation/oscillation.
 BYPASS_PID = True
 
 # ============================================================
@@ -257,7 +284,7 @@ BENCH_FORCE_VX = None   # None = normal operation (wait for real Twist cmds)
 # startup info message — check `screen` or pico_motor_control.py's
 # first printed line to confirm exactly what's running on the Pico,
 # instead of relying on filenames/download timestamps.
-FIRMWARE_VERSION = "v18_PIO-encoders_CPR-3418_BYPASS-PID_MAXRPM-pending"
+FIRMWARE_VERSION = "v19_PIO-nonblocking_dual-block_MAXRPM-pending"
 
 # ---- WHEEL TEST MODE ----------------------------------------
 # Isolates one axle's DRV8835 + PID loop from the other entirely, to
@@ -395,6 +422,9 @@ class Encoder:
         self.sm.exec("set(y, 99)")
         self.sm.active(1)
 
+    # push()/irq() are NON-BLOCKING (noblock / no `block` modifier) —
+    # see FIFO-OVERFLOW FIX note below `encoders = [...]` for why the
+    # original (verbatim Hinch) blocking forms are not safe here.
     @rp2.asm_pio()
     def pio_quadrature(in_init=rp2.PIO.IN_LOW):
         wrap_target()
@@ -405,8 +435,8 @@ class Encoder:
         mov(isr, null)
         jmp("again")
         label("push_data")
-        push()
-        irq(block, rel(0))
+        push(noblock)
+        irq(rel(0))
         mov(y, x)
         wrap()
 
@@ -423,11 +453,30 @@ class Encoder:
 # ~/Downloads) that re-instantiating a machine.Pin for the B pin AFTER
 # the state machine exists silently unclaims it from PIO's automatic
 # 2-pin claim, breaking B-channel decode.
+#
+# FIFO-OVERFLOW FIX (2026-07-19, same day, later): the MAX_RPM ceiling
+# test (all 4 wheels, sustained 90% duty) found RL/RR's reported
+# velocity freeze at exactly 0.0 a fraction of a second in and never
+# recover, while the wheels kept physically spinning (confirmed by
+# eye) and FL/FR kept updating normally. Root cause: at high transition
+# rate with all 4 SMs pushing simultaneously, MicroPython's IRQ
+# dispatch couldn't service every SM promptly enough; the original
+# (verbatim Hinch) `push()` and `irq(block, rel(0))` are both BLOCKING
+# forms, so a state machine that falls behind fills its 4-word RX FIFO
+# and then stalls permanently waiting for a clear that never comes —
+# the same class of bug (interrupt volume overwhelming the CPU) this
+# whole PIO rewrite was meant to fix, just relocated a layer down. Two
+# changes address it: push()/irq() above are now non-blocking (worst
+# case under overload is an occasional dropped tick, not a permanent
+# freeze), and FL/FR vs RL/RR are split across PIO0 and PIO1 (sm_no
+# 0-3 = PIO0, 4-7 = PIO1) so they don't all compete for the same
+# hardware IRQ vector. NOT YET RE-VALIDATED against a fresh high-duty
+# 4-wheel run — see chat for that follow-up.
 encoders = [
-    Encoder(0, ENC_FL_A),
-    Encoder(1, ENC_FR_A),
-    Encoder(2, ENC_RL_A),
-    Encoder(3, ENC_RR_A),
+    Encoder(0, ENC_FL_A),   # PIO0
+    Encoder(1, ENC_FR_A),   # PIO0
+    Encoder(4, ENC_RL_A),   # PIO1
+    Encoder(5, ENC_RR_A),   # PIO1
 ]
 
 # Carried over from the old IRQ_REVERSED flag — same bench finding (RR's
