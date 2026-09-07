@@ -21,29 +21,42 @@ white walls as perimeter and obstacles.
 This directory **is** a git repository (`master` branch, `user.name = tmd`, `user.email =
 tmd5902@gmail.com`).
 
-**There is no remote configured** — nothing has ever been pushed. History is local only, so the
-`.git` directory is the single copy. Treat it accordingly until a GitHub remote is added.
+Remote: `git@github.com:tmd51/aruco_finder.git` (SSH, first pushed 2026-09-07). As of that date
+the working tree is clean and `master` is fully pushed.
 
-**The working tree has drifted a long way from the last commit.** All six commits were made on
-2026-07-19, in one session covering the PIO encoder migration. Files have been edited well past
-that (through at least 2026-09-05) without being committed. Consequences when working here:
+**The July commits describe a file that no longer exists.** Commits 1–6 were all made on
+2026-07-19 and track `main_common_PID.py`, the pre-PIO firmware. That file was later replaced by
+`main.py` and deleted, but `main.py` went untracked until 2026-09-07 — so for seven weeks the
+history described a removed file and knew nothing about its successor. Consequences:
 
-- `git log` describes July, not the current state of the files. **Read the source, not the history,
-  to learn how something currently works.** Several commit messages are actively misleading about
-  the present code (see "Firmware is open-loop" below).
-- Before any destructive or large-scale edit, check `git status` — a lot of current work is
-  uncommitted and would not be recoverable from history.
+- **Read the source, not the history, to learn how something currently works.** The last July
+  commit says "Re-enable closed-loop PID control"; the firmware actually on the robot is open-loop
+  (see "Firmware is open-loop" below). The commit is not wrong — it just refers to a different file.
+- Everything deleted in `fabd4fe` is still retrievable: `git show cc73848:<path>`. That includes
+  `main_common_PID.py`, which is **the only working closed-loop PID implementation in the project**
+  and the reference to start from if a velocity loop is put back into `main.py`.
 
 Committed history, oldest to newest:
 
 ```
-Initial commit
-Sync main_common_PID.py with live v16 Pico firmware
-Replace GPIO-interrupt encoder decode with PIO hardware decode (all 4 wheels)
-Recalibrate ENCODER_CPR for PIO decode (1500 -> 3418)
-Fix PIO encoder FIFO-overflow stall; recalibrate MAX_RPM (130 -> 92)
-Re-enable closed-loop PID control (BYPASS_PID=False)
+44ee604  Initial commit                                              2026-07-19
+10ad9dc  Sync main_common_PID.py with live v16 Pico firmware          2026-07-19
+1422150  Replace GPIO-interrupt encoder decode with PIO hardware decode
+5e64486  Recalibrate ENCODER_CPR for PIO decode (1500 -> 3418)
+233e696  Fix PIO encoder FIFO-overflow stall; recalibrate MAX_RPM (130 -> 92)
+cc73848  Re-enable closed-loop PID control (BYPASS_PID=False)         2026-07-19
+3b9ee3f  Update CLAUDE.md: firmware file, TB6612FNG, open-loop, CPR   2026-09-07
+210937e  Add main.py PIO firmware and Aug 21 snapshot                 2026-09-07
+84c239e  Add main.py PIO firmware, Aug 21 snapshot, encoder/PWM notes 2026-09-07
+fabd4fe  Remove superseded pre-PIO scripts; commit current Pi 5 edits 2026-09-07
 ```
+
+Note the constants in the July commit subjects (`ENCODER_CPR 3418`, `MAX_RPM 92`) belong to the old
+firmware and do **not** match the current `main.py` — see the firmware config table below.
+
+`~/aruco - backup/aruco_finder/` is **not** a backup in any useful sense: it is a copy of the
+post-cleanup state, so it contains the same files as the live tree and none of the deleted ones.
+GitHub is the offsite copy; that folder is not.
 
 `.gitignore` covers `venv/`, `__pycache__/`, `.claude/settings.local.json`, `*.pyc`, the two
 vendored build trees, `cam_test/`, and `.lgd-nfy0`. It also has two stray junk lines at the end
