@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-square_test.py — 1-metre square drive pattern for aruco_finder
+square_test.py — 0.5-metre square drive pattern for aruco_finder
 ===============================================================
 Validates encoder-based distance control and IMU-assisted 90° turns.
 
@@ -11,7 +11,7 @@ Tuning
 ------
     DRIVE_SPEED   — vx [0.0–1.0] while driving a side
     TURN_SPEED    — omega [0.0–1.0] while turning
-    SIDE_COUNTS   — encoder counts for 1 m  (511 counts/in × 39.37 in)
+    SIDE_COUNTS   — encoder counts for 500 mm  (511 counts/in × 39.37 in)
     TURN_TIME_90  — seconds for a 90° turn at TURN_SPEED (timed fallback only)
     HEADING_TOL   — IMU turn: stop within this many degrees of target
     CMD_HZ        — how often the keep-alive command is sent (must be < 500 ms
@@ -28,7 +28,7 @@ import serial
 # ── Tuning ────────────────────────────────────────────────────────────────────
 DRIVE_SPEED  = 0.35
 TURN_SPEED   = 0.25
-SIDE_COUNTS  = 4086    # empirical: 227 counts/inch × 24 in
+SIDE_COUNTS  = 2086    # empirical: 227 counts/inch × 24 in
 TURN_TIME_90 = 0.5     # seconds for 90° timed turn — used only if IMU unavailable
 HEADING_TOL  = 2.0     # degrees — stop when cumulative rotation within this of target
 CMD_HZ       = 20      # command repeat rate — 20 Hz = every 50 ms

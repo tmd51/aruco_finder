@@ -7,7 +7,7 @@ Background-thread driver matching the imu.py / lidar.py pattern:
 
 Hardware
 --------
-  Left   — XSHUT GPIO17 — I2C address 0x30
+ # Left   — XSHUT GPIO17 — I2C address 0x30
   Right  — XSHUT GPIO27 — I2C address 0x31
   Rear   — XSHUT GPIO22 — I2C address 0x32
   Forward direction is covered by LiDAR — no ToF sensor there.
@@ -49,9 +49,9 @@ log = logging.getLogger(__name__)
 
 # ── Hardware config (confirmed) ───────────────────────────────────────────────
 SENSORS = [
-    ("left",  board.D17, 0x30),
-    ("right", board.D27, 0x31),
-    ("rear",  board.D22, 0x32),
+     ("left",  board.D17, 0x30),
+     ("right", board.D27, 0x31),
+     ("rear",  board.D22, 0x32),
 ]
 DEFAULT_I2C_ADDR = 0x29
 BOOT_DELAY_S     = 0.10

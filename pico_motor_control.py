@@ -2,7 +2,8 @@
 """
 pico_motor_control.py - Motor control for aruco_finder
 Type command + Enter. Motors run continuously until stopped.
-Commands: w=fwd s=rev a=left d=right q=ccw e=cw x=stop 1-9=speed t=test quit=exit
+Commands: w=fwd s=rev a=left d=right q=ccw e=cw x=stop 1-9=speed(10-90%)
+          or type any number for an exact percent (e.g. 15, 12.5) t=test quit=exit
 """
 import serial, json, time, threading, os, sys
 
@@ -13,7 +14,7 @@ if len(sys.argv) > 1: PORT = sys.argv[1]
 
 print(f"Connecting to {PORT}...")
 ser = serial.Serial(PORT, BAUD := 115200, timeout=0.05, dsrdtr=False, rtscts=False)
-ser.dtr = False 
+ser.dtr = False
 
 # Check if Pico already running
 ser.timeout = 0.5
@@ -61,7 +62,7 @@ def reader():
 threading.Thread(target=sender, daemon=True).start()
 threading.Thread(target=reader, daemon=True).start()
 
-print("Ready. Commands: w s a d q e x 1-9 t r quit")
+print("Ready. Commands: w s a d q e x 1-9 (or exact %, e.g. 15) t r quit")
 
 while True:
     try: key = input("> ").strip().lower()
@@ -74,7 +75,14 @@ while True:
     elif key == "q": cmd[:] = [0, 0,  SPEED]
     elif key == "e": cmd[:] = [0, 0, -SPEED]
     elif key in ("x", "", " "): cmd[:] = [0, 0, 0]
-    elif key in "123456789": SPEED = int(key)/10.0; print(f"Speed: {SPEED:.0%}"); continue
+    elif key in "123456789" and len(key) == 1:
+        # legacy shorthand: single digit 1-9 -> 10-90%
+        SPEED = int(key)/10.0; print(f"Speed: {SPEED:.1%}"); continue
+    elif key.replace(".", "", 1).isdigit():
+        # exact percent, e.g. "15" -> 15%, "12.5" -> 12.5%, "0" -> 0%
+        pct = float(key)
+        SPEED = max(0.0, min(pct/100.0, 1.0))
+        print(f"Speed: {SPEED:.1%}"); continue
     elif key == "r": baseline[:] = enc[:]; print("Encoders reset."); continue
     elif key == "t":
         for vx,vy,om,lbl,dur in [

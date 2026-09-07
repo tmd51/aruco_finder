@@ -1,5 +1,0 @@
-leg,enc_delta_counts,enc_delta_in_fwd_cal,heading_before,heading_after,heading_delta,lidar_forward_before_mm,lidar_forward_after_mm,lidar_forward_delta_mm,lidar_rear_before_mm,lidar_rear_after_mm,lidar_rear_delta_mm,lidar_left_before_mm,lidar_left_after_mm,lidar_left_delta_mm,lidar_right_before_mm,lidar_right_after_mm,lidar_right_delta_mm,tof_left_before_mm,tof_left_after_mm,tof_left_delta_mm,tof_right_before_mm,tof_right_after_mm,tof_right_delta_mm,tof_rear_before_mm,tof_rear_after_mm
-forward_30in,6892.5,30.36,0.0,4.8,4.8,472,488,16,,,,886,1126,240,281,160,-121,311.626,309.626,-2.0,890.626,890.626,0.0,417.0,597.0
-strafe_left_20in,6437.5,28.36,4.8,4.8,0.0,488,406,-82,,,,1126,665,-461,160,708,548,309.626,309.626,0.0,890.626,890.626,0.0,597.0,597.0
-reverse_30in,6906.2,30.42,4.8,4.8,0.0,406,428,22,,,,665,100,-565,708,617,-91,309.626,309.626,0.0,890.626,890.626,0.0,597.0,597.0
-rotate_90deg,0.0,0.0,4.8,4.8,0.0,428,400,-28,,,,100,107,7,617,556,-61,309.626,309.626,0.0,890.626,890.626,0.0,597.0,597.0

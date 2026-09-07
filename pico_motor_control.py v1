@@ -30,6 +30,9 @@ SPEED = 0.5
 cmd = [0.0, 0.0, 0.0]  # [vx, vy, omega]
 running = True
 enc = [0,0,0,0]
+pwm_pct = [0.0,0.0,0.0,0.0]
+rpm = [0.0,0.0,0.0,0.0]
+loop_ms = [0,0,0.0]
 baseline = [0,0,0,0]
 
 def send_cmd():
@@ -50,6 +53,9 @@ def reader():
                 msg = json.loads(line)
                 if msg.get('type') == 'odom':
                     enc[:] = msg['enc']
+                    if 'pwm_pct' in msg: pwm_pct[:] = msg['pwm_pct']
+                    if 'rpm' in msg: rpm[:] = msg['rpm']
+                    if 'loop_ms' in msg: loop_ms[:] = msg['loop_ms']
         except: pass
 
 threading.Thread(target=sender, daemon=True).start()
@@ -85,6 +91,9 @@ while True:
 
     rel = [enc[i]-baseline[i] for i in range(4)]
     print(f"  cmd=vx{cmd[0]:+.1f} vy{cmd[1]:+.1f} w{cmd[2]:+.1f}  enc={rel}")
+    print(f"  pwm%=[{pwm_pct[0]:+6.1f},{pwm_pct[1]:+6.1f},{pwm_pct[2]:+6.1f},{pwm_pct[3]:+6.1f}]"
+          f"  rpm=[{rpm[0]:+6.2f},{rpm[1]:+6.2f},{rpm[2]:+6.2f},{rpm[3]:+6.2f}]"
+          f"  loop_ms(min/max/avg)=[{loop_ms[0]},{loop_ms[1]},{loop_ms[2]}]")
 
 running = False
 cmd[:] = [0,0,0]
