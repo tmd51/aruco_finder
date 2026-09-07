@@ -1,0 +1,8 @@
+{
+  "counts_per_mm": 3.3007,
+  "counts_travelled": 3043.2,
+  "measured_mm": 922.0,
+  "drive_speed": 0.3,
+  "timestamp": "2026-09-07T19:08:14+00:00",
+  "note": "Empirical, includes wheel diameter, tyre compression and surface slip. Re-measure after any wheel or surface change."
+}
