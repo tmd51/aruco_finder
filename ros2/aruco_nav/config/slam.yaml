@@ -1,0 +1,57 @@
+# slam_toolbox on a 4 x 8 ft table. Its defaults are for rooms; everything here
+# is scaled down. First guesses, to be tuned from the recorded runs.
+slam_toolbox:
+  ros__parameters:
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: None
+    odom_frame: odom
+    map_frame: slam_map
+    base_frame: base_footprint
+    scan_topic: /scan
+    mode: mapping
+    debug_logging: false
+    throttle_scans: 1
+    transform_publish_period: 0.0     # 0 = no TF: the localiser owns map > odom
+    map_update_interval: 1.0
+    resolution: 0.01
+    min_laser_range: 0.06
+    max_laser_range: 1.0              # the LiDAR is reliable to about 0.8 m here
+    minimum_time_interval: 0.1
+    transform_timeout: 0.2
+    tf_buffer_duration: 30.0
+    stack_size_to_use: 40000000
+    enable_interactive_mode: false
+    use_scan_matching: true
+    use_scan_barycenter: true
+    minimum_travel_distance: 0.04
+    minimum_travel_heading: 0.09
+    scan_buffer_size: 20
+    scan_buffer_maximum_scan_distance: 1.5
+    link_match_minimum_response_fine: 0.1
+    link_scan_maximum_distance: 0.5
+    loop_search_maximum_distance: 0.8
+    do_loop_closing: true
+    loop_match_minimum_chain_size: 10
+    loop_match_maximum_variance_coarse: 3.0
+    loop_match_minimum_response_coarse: 0.45
+    loop_match_minimum_response_fine: 0.55
+    correlation_search_space_dimension: 0.16
+    correlation_search_space_resolution: 0.005
+    correlation_search_space_smear_deviation: 0.02
+    loop_search_space_dimension: 0.6
+    loop_search_space_resolution: 0.02
+    loop_search_space_smear_deviation: 0.03
+    distance_variance_penalty: 0.5
+    angle_variance_penalty: 1.0
+    fine_search_angle_offset: 0.00349
+    coarse_search_angle_offset: 0.14
+    coarse_angle_resolution: 0.0175
+    minimum_angle_penalty: 0.9
+    minimum_distance_penalty: 0.5
+    use_response_expansion: true
+    min_pass_through: 2
+    occupancy_threshold: 0.1
