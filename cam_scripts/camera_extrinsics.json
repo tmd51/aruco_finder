@@ -11,11 +11,11 @@
     "yaw_deg = small heading trim if camera is not exactly facing forward (positive = rotated left).",
     "roll_deg = small roll trim (normally 0)."
   ],
-  "camera_x_r_m": 0.0,
-  "camera_y_r_m": 0.0,
-  "camera_z_r_m": 0.0,
-  "pitch_deg": 0.0,
-  "yaw_deg": 0.0,
+  "camera_x_r_m": 0.131,
+  "camera_y_r_m": 0.001,
+  "camera_z_r_m": 0.105,
+  "pitch_deg": 40.5,
+  "yaw_deg": 3.4,
   "roll_deg": 0.0,
   "_calibration_note": [
     "To calibrate extrinsics: place an ArUco marker at a known position",

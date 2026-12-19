@@ -1,0 +1,83 @@
+{
+ "name": "test table, 18 Oct 2026",
+ "notes": "Centre lines in inches from the home corner (X across, Y along, North = +Y). Walls on 7 in centres, 0.5 in thick (end coordinates are centre-line ends; the wall's tip is 0.25 in beyond). Table size is the INSIDE of the perimeter walls. Long wall near J ends at y 81. Stub measured 9 Oct: centre line x 27.75, tip at y 88.4 (centre-line end 88.65), runs to the north wall. 18 Oct: wall at x 35 north of the y 35 wall runs to y 49 (was listed as 42) - seen by the LiDAR from P3 and P4 on 18 Oct, confirmed by Tom.",
+ "table_in": [
+  46.6,
+  93.0
+ ],
+ "wall_thickness_in": 0.5,
+ "walls_in": [
+  [
+   35,
+   14,
+   46.6,
+   14
+  ],
+  [
+   0,
+   21,
+   21,
+   21
+  ],
+  [
+   0,
+   35,
+   35,
+   35
+  ],
+  [
+   0,
+   56,
+   7,
+   56
+  ],
+  [
+   21,
+   63,
+   46.6,
+   63
+  ],
+  [
+   14,
+   70,
+   21,
+   70
+  ],
+  [
+   14,
+   70,
+   14,
+   81
+  ],
+  [
+   21,
+   49,
+   21,
+   70
+  ],
+  [
+   27.75,
+   88.65,
+   27.75,
+   93
+  ],
+  [
+   35,
+   14,
+   35,
+   21
+  ],
+  [
+   35,
+   35,
+   35,
+   49
+  ],
+  [
+   35,
+   63,
+   35,
+   77
+  ]
+ ]
+}

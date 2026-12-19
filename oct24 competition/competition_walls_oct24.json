@@ -1,0 +1,20 @@
+{
+ "name": "competition table, 24 Oct 2026 (from Circle_Touch_table_competition_Oct_24.stl)",
+ "notes": "Centre lines in inches from the home corner (X across, Y along, North = +Y). Table inside 48 x 96. Walls on the 7 in grid, 0.5 in thick (the STL models them ~0.34 in; 0.5 is kept as the safer value). Changes from the 6 Oct competition_walls.json: the X=35 wall north of the y=35 wall now runs 35 -> 49 (was 35 -> 42); the stub is at X 28.5 (STL centre 28.52), y 91 -> 96. Circles in the STL: home (7,7), T_1 (42,7), T_2 (7,28), T_3 (7,42), T_4 (42,70), 4 in across.",
+ "table_in": [48.0, 96.0],
+ "wall_thickness_in": 0.5,
+ "walls_in": [
+  [35, 14, 48, 14],
+  [0, 21, 21, 21],
+  [0, 35, 35, 35],
+  [0, 56, 7, 56],
+  [21, 63, 48, 63],
+  [14, 70, 21, 70],
+  [14, 70, 14, 84],
+  [21, 49, 21, 70],
+  [28.5, 91, 28.5, 96],
+  [35, 14, 35, 21],
+  [35, 35, 35, 49],
+  [35, 63, 35, 77]
+ ]
+}

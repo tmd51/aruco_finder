@@ -1,0 +1,19 @@
+{
+ "omega_per_deg_s": -0.010209851217244563,
+ "measured_utc": "2026-09-28T19:12:30Z",
+ "samples": [
+  {
+   "omega": 0.1,
+   "deg_per_s": -0.082
+  },
+  {
+   "omega": 0.15,
+   "deg_per_s": -7.562
+  },
+  {
+   "omega": 0.22,
+   "deg_per_s": -23.812
+  }
+ ],
+ "note": "straight_test.py --calibrate-omega"
+}

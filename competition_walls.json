@@ -1,0 +1,20 @@
+{
+ "name": "competition table (from the drawing, confirmed with Tom 6-8 Oct 2026)",
+ "notes": "Centre lines in inches from the home corner (X across, Y along, North = +Y). Walls on 7 in centres from home, 0.5 in thick. Long wall near J ends at y 84; stub at X 28 runs 91-96. Check on the day before trusting it.",
+ "table_in": [48.0, 96.0],
+ "wall_thickness_in": 0.5,
+ "walls_in": [
+  [35, 14, 48, 14],
+  [0, 21, 21, 21],
+  [0, 35, 35, 35],
+  [0, 56, 7, 56],
+  [21, 63, 48, 63],
+  [14, 70, 21, 70],
+  [14, 70, 14, 84],
+  [21, 49, 21, 70],
+  [28, 91, 28, 96],
+  [35, 14, 35, 21],
+  [35, 35, 35, 42],
+  [35, 63, 35, 77]
+ ]
+}
