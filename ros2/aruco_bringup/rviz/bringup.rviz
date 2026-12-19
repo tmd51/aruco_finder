@@ -1,0 +1,41 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - {Class: rviz_default_plugins/Grid, Name: Grid 7 in, Enabled: true, Cell Size: 0.1778, Plane Cell Count: 20, Reference Frame: odom}
+    - Class: rviz_default_plugins/RobotModel
+      Name: Robot
+      Enabled: true
+      Description Source: Topic
+      Description Topic: {Value: /robot_description, Depth: 5, Durability Policy: Transient Local, History Policy: Keep Last, Reliability Policy: Reliable}
+    - Class: rviz_default_plugins/LaserScan
+      Name: LiDAR
+      Enabled: true
+      Topic: {Value: /scan, Depth: 5, Durability Policy: Volatile, History Policy: Keep Last, Reliability Policy: Reliable}
+      Style: Flat Squares
+      Size (m): 0.012
+      Color Transformer: FlatColor
+      Color: 255; 80; 40
+      Decay Time: 0
+    - Class: rviz_default_plugins/Odometry
+      Name: Path driven
+      Enabled: true
+      Topic: {Value: /odom, Depth: 5, Durability Policy: Volatile, History Policy: Keep Last, Reliability Policy: Reliable}
+      Keep: 200
+      Position Tolerance: 0.02
+      Angle Tolerance: 0.1
+      Shape: {Value: Arrow, Shaft Length: 0.03, Shaft Radius: 0.003, Head Length: 0.015, Head Radius: 0.008, Color: 60; 160; 255, Alpha: 1}
+      Covariance: {Value: false}
+    - {Class: rviz_default_plugins/Range, Name: ToF left, Enabled: true, Color: 80; 220; 120, Alpha: 0.5, Topic: {Value: /tof/left, Depth: 5, Reliability Policy: Reliable}}
+    - {Class: rviz_default_plugins/Range, Name: ToF right, Enabled: true, Color: 80; 220; 120, Alpha: 0.5, Topic: {Value: /tof/right, Depth: 5, Reliability Policy: Reliable}}
+    - {Class: rviz_default_plugins/Range, Name: ToF rear, Enabled: true, Color: 80; 220; 120, Alpha: 0.5, Topic: {Value: /tof/rear, Depth: 5, Reliability Policy: Reliable}}
+  Enabled: true
+  Global Options: {Background Color: 48; 48; 48, Fixed Frame: odom, Frame Rate: 30}
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current: {Class: rviz_default_plugins/TopDownOrtho, Scale: 400, X: 0.3, Y: 0, Angle: -1.5708, Target Frame: <Fixed Frame>}

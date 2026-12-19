@@ -1,0 +1,25 @@
+# Settings for the aruco_finder hardware nodes. Rebuild is not needed after a
+# change (symlink install), just restart the launch file.
+pico_node:
+  ros__parameters:
+    port: /dev/ttyACM0
+    max_vx: 0.20            # m/s
+    max_vy: 0.15
+    max_wz: 0.8             # rad/s
+    max_duty: 0.60
+    cmd_timeout_s: 0.3      # stop when /cmd_vel goes quiet
+lidar_node:
+  ros__parameters:
+    port: /dev/ttyUSB0
+    bias_mm: 10.0           # 18 Oct fit, as in the localiser
+    max_mm: 3000.0
+sensors_node:
+  ros__parameters:
+    tof_reads_long_mm: 15.0
+    tof_max_mm: 300.0
+    gyro_bias_s: 8.0
+odometry_node:
+  ros__parameters:
+    fwd_counts_per_mm: 8.34
+    lat_counts_per_mm: 9.45
+    strafe_creep: -0.055    # forward mm per mm strafed left (fit to the 6 and 19 Dec runs)

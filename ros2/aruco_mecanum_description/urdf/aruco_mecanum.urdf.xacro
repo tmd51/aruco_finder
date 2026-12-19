@@ -1,0 +1,140 @@
+<?xml version="1.0"?>
+<!--
+  Aruco Mecanum robot description.
+
+  Frame layout (REP-103 / REP-105):
+    base_footprint  - on the ground under the WHEEL CENTRE, x forward, y left, z up
+    base_link       - same orientation, raised to the axle height
+    chassis         - Fusion CAD frame (Y up, Z forward, X left). All exported
+                      meshes and inertials live in this frame.
+    laser, camera_link, camera_optical_frame, tof_left, tof_right, tof_rear
+                    - sensor frames hung off base_link in REP-103 orientation.
+
+  Meshes are exported from Fusion in millimetres -> scale 0.001.
+
+  v2 (19 Dec 2026): wheels 48 mm (the CAD has 38), origin moved to the wheel
+  centre, sensor frames at the MEASURED positions the survey scripts use instead
+  of the CAD ones, imu_link added, masses scaled down from Fusion's 13 kg.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="aruco_mecanum">
+
+  <!-- ===== Parameters ===== -->
+  <xacro:property name="pkg"   value="package://aruco_mecanum_description"/>
+  <xacro:property name="s"     value="0.001"/>            <!-- mm -> m -->
+
+  <!-- Real wheels are 48 mm (calipers, 8 Sep). The CAD wheels are 38 mm, so their
+       meshes are stretched about the axle by wheel_k. -->
+  <xacro:property name="wheel_radius" value="0.024"/>
+  <xacro:property name="wheel_k"      value="${0.024/0.019}"/>
+  <xacro:property name="wheel_mid"    value="0.0118241"/>  <!-- wheel centre ahead of the CAD origin -->
+
+  <!-- Fusion's default material gives ~13 kg. robot_mass is a GUESS: weigh the robot. -->
+  <xacro:property name="robot_mass" value="1.5"/>
+  <xacro:property name="m_k"        value="${robot_mass/13.0}"/>
+  <xacro:property name="axle_height"  value="0.006858"/>  <!-- axle above CAD origin -->
+
+  <!-- ===== Macros ===== -->
+  <xacro:macro name="lnk" params="name mass com vis ixx ixy ixz iyy iyz izz mesh:='' k:=1.0">
+    <xacro:property name="m" value="${mesh if mesh else name}"/>
+    <link name="${name}">
+      <visual><origin xyz="${vis}" rpy="0 0 0"/><geometry><mesh filename="${pkg}/meshes/${m}.stl" scale="${s} ${s*k} ${s*k}"/></geometry></visual>
+      <collision><origin xyz="${vis}" rpy="0 0 0"/><geometry><mesh filename="${pkg}/meshes/${m}.stl" scale="${s} ${s*k} ${s*k}"/></geometry></collision>
+      <inertial><origin xyz="${com}" rpy="0 0 0"/><mass value="${mass*m_k}"/><inertia ixx="${ixx*m_k}" ixy="${ixy*m_k}" ixz="${ixz*m_k}" iyy="${iyy*m_k}" iyz="${iyz*m_k}" izz="${izz*m_k}"/></inertial>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="fixed_jnt" params="parent child xyz:='0 0 0' rpy:='0 0 0'">
+    <joint name="${parent}_to_${child}" type="fixed"><parent link="${parent}"/><child link="${child}"/><origin xyz="${xyz}" rpy="${rpy}"/></joint>
+  </xacro:macro>
+
+  <xacro:macro name="wheel_jnt" params="parent child xyz axis">
+    <joint name="${parent}_to_${child}" type="continuous"><parent link="${parent}"/><child link="${child}"/><origin xyz="${xyz}" rpy="0 0 0"/><axis xyz="${axis}"/></joint>
+  </xacro:macro>
+
+  <!-- A massless frame for a sensor -->
+  <xacro:macro name="sensor_frame" params="name parent xyz rpy">
+    <link name="${name}"/>
+    <xacro:fixed_jnt parent="${parent}" child="${name}" xyz="${xyz}" rpy="${rpy}"/>
+  </xacro:macro>
+
+  <!-- ===== Root frames ===== -->
+  <link name="base_footprint"/>
+  <link name="base_link"/>
+  <xacro:fixed_jnt parent="base_footprint" child="base_link" xyz="0 0 ${wheel_radius}"/>
+  <xacro:fixed_jnt parent="base_link" child="chassis" xyz="${-wheel_mid} 0 ${-axle_height}" rpy="${pi/2} 0 ${pi/2}"/>
+
+  <!-- ===== CAD links (chassis frame) =====
+       NOTE: masses come from Fusion's default material, scaled by m_k. -->
+  <xacro:lnk name="chassis" mesh="base_link" mass="8.21714" com="0.000262384 0.047672 0.0115041" vis="0 0 0" ixx="0.0178173" ixy="0" ixz="0" iyy="0.0162314" iyz="0" izz="0.0112151"/>
+  <xacro:lnk name="roof_space_claim" mass="1.87393" com="0.000262384 0.110711 0.0330246" vis="0 0 0" ixx="0.00193818" ixy="0" ixz="0" iyy="0.00283373" iyz="-0.000296384" izz="0.00130042"/>
+  <xacro:lnk name="camera_mount_space_claim" mass="2.10988" com="0.00026222 0.0990091 0.0983695" vis="0 0 0" ixx="0.00137355" ixy="9.23174e-10" ixz="1.30243e-08" iyy="0.00176031" iyz="-0.000144534" izz="0.00208107"/>
+  <xacro:lnk name="rear_tof_space" mass="0.0126298" com="0 0.00504242 -0.0549622" vis="0 0 0" ixx="1.52559e-07" ixy="0" ixz="0" iyy="1.45415e-06" iyz="0" izz="1.57616e-06"/>
+  <xacro:lnk name="lt_bracket_tof" mass="0.0378355" com="0.0513366 0.00704652 0.012612" vis="0 0 0" ixx="2.4428e-06" ixy="0" ixz="0" iyy="3.17245e-06" iyz="0" izz="1.38139e-06"/>
+  <xacro:lnk name="rt_bracket_tof" mass="0.0379835" com="-0.0508476 0.00704652 0.012612" vis="0 0 0" ixx="2.45235e-06" ixy="0" ixz="0" iyy="3.19316e-06" iyz="0" izz="1.39509e-06"/>
+  <xacro:lnk name="rt_frt_axle" mass="0.00128131" com="-0.0532092 0.006858 0.0680982" vis="0 0 0" ixx="1.44148e-09" ixy="0" ixz="0" iyy="5.76558e-08" iyz="0" izz="5.76558e-08"/>
+  <xacro:lnk name="rt_rear_axle" mass="0.00135178" com="-0.0538442 0.006858 -0.04445" vis="0 0 0" ixx="1.52076e-09" ixy="0" ixz="0" iyy="6.76156e-08" iyz="0" izz="6.76156e-08"/>
+  <xacro:lnk name="lt_frt_axle" mass="0.00130768" com="0.0539716 0.006858 0.0680982" vis="0 0 0" ixx="1.47114e-09" ixy="0" ixz="0" iyy="6.12587e-08" iyz="0" izz="6.12587e-08"/>
+  <xacro:lnk name="lt_rear_axle" mass="0.00132266" com="0.0541066 0.006858 -0.04445" vis="0 0 0" ixx="1.488e-09" ixy="0" ixz="0" iyy="6.33712e-08" iyz="0" izz="6.33712e-08"/>
+  <xacro:lnk name="rear_toff_sensor" mass="0.000394584" com="0 0.00504242 -0.0588672" vis="0 0 0" ixx="9.20696e-10" ixy="0" ixz="0" iyy="9.20696e-10" iyz="0" izz="7.89168e-10"/>
+  <xacro:lnk name="camera_space" mass="0.00757743" com="0.000176277 0.0975507 0.140076" vis="0 0 0" ixx="1.1305e-07" ixy="0" ixz="0" iyy="1.3291e-07" iyz="-1.98602e-08" izz="1.3291e-07"/>
+  <xacro:lnk name="lidar_support_space" mass="0.0912189" com="0.000176277 0.0526804 0.106286" vis="0 0 0" ixx="2.78052e-05" ixy="0" ixz="0" iyy="7.13284e-05" iyz="0" izz="4.36213e-05"/>
+  <xacro:lnk name="lt_toff_sensor" mass="0.000295938" com="0.068985 0.00704652 0.012612" vis="0.007 0 0" ixx="5.91876e-10" ixy="0" ixz="0" iyy="5.17892e-10" iyz="0" izz="5.17891e-10"/>
+  <xacro:lnk name="rt_toff_sensor" mass="0.000295938" com="-0.0685318 0.00704652 0.012612" vis="-0.007 0 0" ixx="5.91876e-10" ixy="0" ixz="0" iyy="5.17892e-10" iyz="0" izz="5.17891e-10"/>
+  <xacro:lnk name="lidar_space_claim" mass="0.320377" com="-7.5318e-05 0.0302635 0.103485" vis="0 0 0" ixx="7.23582e-05" ixy="0" ixz="0" iyy="4.92036e-05" iyz="0" izz="7.23582e-05"/>
+  <xacro:lnk name="lidar_beam" mass="0.0227251" com="-7.5318e-05 0.00761666 0.103485" vis="0 0 0" ixx="1.76211e-06" ixy="0" ixz="0" iyy="3.49013e-06" iyz="0" izz="1.76211e-06"/>
+
+  <!-- Wheels: link frame is at the wheel centre, mesh offset back to CAD origin.
+       lt_frt_wheel mesh shifted 18 mm toward the centre (vis/com x -0.018) because
+       it sits too far out in the Fusion model. Remove the shift if Fusion is fixed.
+       Other wheel centres (mm from centreline): rt_frt -62.8, rt_rear -64.0, lt_rear +57.0 -->
+  <xacro:lnk name="rt_frt_wheel"  mass="0.159252" com="0.009 0 0"   vis="0.064755 ${-0.006858*wheel_k} ${-0.0680982*wheel_k}" k="${wheel_k}"  ixx="2.89241e-05" ixy="0" ixz="0" iyy="1.87618e-05" iyz="0" izz="1.87618e-05"/>
+  <xacro:lnk name="rt_rear_wheel" mass="0.159252" com="0.009 0 0"   vis="0.066025 ${-0.006858*wheel_k} ${0.04445*wheel_k}" k="${wheel_k}"     ixx="2.89241e-05" ixy="0" ixz="0" iyy="1.87618e-05" iyz="0" izz="1.87618e-05"/>
+  <xacro:lnk name="lt_frt_wheel"  mass="0.168099" com="-0.0275 0 0" vis="-0.083755 ${-0.006858*wheel_k} ${-0.0680982*wheel_k}" k="${wheel_k}" ixx="3.0531e-05"  ixy="0" ixz="0" iyy="2.03225e-05" iyz="0" izz="2.03225e-05"/>
+  <xacro:lnk name="lt_rear_wheel" mass="0.159252" com="-0.009 0 0"  vis="-0.066025 ${-0.006858*wheel_k} ${0.04445*wheel_k}" k="${wheel_k}"    ixx="2.89241e-05" ixy="0" ixz="0" iyy="1.87618e-05" iyz="0" izz="1.87618e-05"/>
+
+  <!-- ===== CAD joints ===== -->
+  <xacro:fixed_jnt parent="chassis" child="roof_space_claim"/>
+  <xacro:fixed_jnt parent="chassis" child="camera_mount_space_claim"/>
+  <xacro:fixed_jnt parent="chassis" child="rear_tof_space"/>
+  <xacro:fixed_jnt parent="chassis" child="lt_bracket_tof"/>
+  <xacro:fixed_jnt parent="chassis" child="rt_bracket_tof"/>
+  <xacro:fixed_jnt parent="chassis" child="rt_frt_axle"/>
+  <xacro:fixed_jnt parent="chassis" child="rt_rear_axle"/>
+  <xacro:fixed_jnt parent="chassis" child="lt_frt_axle"/>
+  <xacro:fixed_jnt parent="chassis" child="lt_rear_axle"/>
+  <xacro:fixed_jnt parent="chassis" child="rear_toff_sensor"/>
+  <xacro:fixed_jnt parent="camera_mount_space_claim" child="camera_space"/>
+  <xacro:fixed_jnt parent="camera_mount_space_claim" child="lidar_support_space"/>
+  <xacro:fixed_jnt parent="lt_bracket_tof" child="lt_toff_sensor" xyz="-0.007 0 0"/>
+  <xacro:fixed_jnt parent="rt_bracket_tof" child="rt_toff_sensor" xyz="0.007 0 0"/>
+  <xacro:fixed_jnt parent="lidar_support_space" child="lidar_space_claim"/>
+  <xacro:fixed_jnt parent="lidar_space_claim" child="lidar_beam"/>
+
+  <!-- Positive velocity rolls every wheel forward (mirrored axes left/right). -->
+  <xacro:wheel_jnt parent="rt_frt_axle"  child="rt_frt_wheel"  xyz="-0.064755 0.006858 0.0680982" axis="-1 0 0"/>
+  <xacro:wheel_jnt parent="rt_rear_axle" child="rt_rear_wheel" xyz="-0.066025 0.006858 -0.04445"  axis="-1 0 0"/>
+  <xacro:wheel_jnt parent="lt_frt_axle"  child="lt_frt_wheel"  xyz="0.065755 0.006858 0.0680982"  axis="1 0 0"/>
+  <xacro:wheel_jnt parent="lt_rear_axle" child="lt_rear_wheel" xyz="0.066025 0.006858 -0.04445"   axis="1 0 0"/>
+
+  <!-- ===== Sensor frames (base_link, REP-103), measured on the robot =====
+       z is height above the floor minus the axle height. -->
+  <!-- LiDAR: 3.25 in ahead (18 Oct fit), beam 31 mm up. lidar_node already turns the
+       upside-down readings round, so this frame is level and faces forward. -->
+  <xacro:sensor_frame name="laser" parent="base_link"
+      xyz="0.08255 0 ${0.031 - wheel_radius}" rpy="0 0 0"/>
+
+  <!-- camera_extrinsics.json, calibrated 17 Oct -->
+  <xacro:sensor_frame name="camera_link" parent="base_link"
+      xyz="0.131 0.001 ${0.105 - wheel_radius}" rpy="0 ${radians(40.5)} ${radians(3.4)}"/>
+  <xacro:sensor_frame name="camera_optical_frame" parent="camera_link"
+      xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+
+  <!-- ToF: sides 2.25 in out, rear 3.75 in back (the localiser's numbers) -->
+  <xacro:sensor_frame name="tof_left"  parent="base_link" xyz="0 0.0572 0"   rpy="0 0 ${pi/2}"/>
+  <xacro:sensor_frame name="tof_right" parent="base_link" xyz="0 -0.0572 0"  rpy="0 0 ${-pi/2}"/>
+  <xacro:sensor_frame name="tof_rear"  parent="base_link" xyz="-0.09525 0 0" rpy="0 0 ${pi}"/>
+
+  <!-- only its yaw is used, so the exact spot does not matter -->
+  <xacro:sensor_frame name="imu_link" parent="base_link" xyz="0 0 0.03" rpy="0 0 0"/>
+
+</robot>

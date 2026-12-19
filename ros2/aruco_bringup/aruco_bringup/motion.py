@@ -1,0 +1,109 @@
+"""motion.py - robot motion maths, no ROS in here so it can be tested anywhere.
+
+Axes are the ROS ones: x forward, y LEFT, yaw counter-clockwise, metres/radians.
+Wheel order is always [FL, FR, RL, RR], as in the Pico firmware.
+"""
+import math
+
+COUNTS_PER_REV = 1257.0            # Pico firmware v8 (2x decode)
+COUNTS_TO_RAD = 2.0 * math.pi / COUNTS_PER_REV
+
+# measured speed laws: speed = gain * duty - drag   (mm/s, mm/s, deg/s)
+# forward 21 Sep, strafe 28 Sep, turn 29 Sep. Checked 19 Dec against the 6 Dec
+# guard1 log: duty 0.30 gave 87 forward (law 87) and 70 strafe (law 66).
+LAWS = ((372.0, 24.5, 0.09),       # gain, drag, smallest duty that moves it
+        (310.0, 27.0, 0.17),
+        (184.0, 16.0, 0.15))
+
+
+def twist_to_duty(vx, vy, wz, max_duty=0.6):
+    """m/s, m/s, rad/s -> the Pico's (vx, vy, omega) in motor duty.
+
+    The Pico "twist" is a duty fraction, not a speed. Friction is shared between
+    the axes by how much each one asks for, so a diagonal doesn't pay it twice
+    and a small heading correction stays small while driving.
+    """
+    want = (vx * 1000.0, vy * 1000.0, math.degrees(wz))
+    lin = [abs(v) / law[0] for v, law in zip(want, LAWS)]
+    total = sum(lin)
+    if total < 0.004:                       # about 1.5 mm/s: treat as stop
+        return 0.0, 0.0, 0.0
+    out = []
+    for v, u, (gain, drag, floor) in zip(want, lin, LAWS):
+        share = u / total
+        out.append(math.copysign(max(u + share * drag / gain, share * floor), v))
+    s = sum(abs(d) for d in out)            # the largest any one wheel can get
+    if s > max_duty:
+        out = [d * max_duty / s for d in out]
+    return tuple(out)
+
+
+def ramp(now, target, step):
+    """Move now toward target by at most step."""
+    return min(target, now + step) if target > now else max(target, now - step)
+
+
+class EncoderFilter:
+    """Turns raw Pico counts into a running count that never jumps.
+
+    Garbled serial lines can still be valid JSON, and the counts restart when the
+    Pico reboots. One odd reading is dropped; two in a row that agree with each
+    other mean the Pico restarted, and counting carries on from there.
+    """
+    MAX_CPS = 4000.0                        # ~480 mm/s, faster than it can go
+
+    def __init__(self):
+        self.total = [0, 0, 0, 0]
+        self.last = self.t = self.odd = None
+        self.dropped = self.restarts = 0
+
+    def _near(self, a, b, dt):
+        lim = 150 + self.MAX_CPS * max(0.0, dt)
+        return all(abs(p - q) <= lim for p, q in zip(a, b))
+
+    def update(self, enc, t):
+        """Returns the running counts, or None when the reading was not usable."""
+        if (not isinstance(enc, (list, tuple)) or len(enc) != 4
+                or not all(isinstance(e, int) and not isinstance(e, bool) for e in enc)):
+            self.dropped += 1
+            return None
+        if self.last is not None:
+            if self._near(enc, self.last, t - self.t):
+                self.total = [s + e - p for s, e, p in zip(self.total, enc, self.last)]
+            elif self.odd is not None and self._near(enc, self.odd[0], t - self.odd[1]):
+                self.total = [s + e - p for s, e, p in zip(self.total, enc, self.odd[0])]
+                self.restarts += 1
+            else:
+                self.odd = (list(enc), t)
+                self.dropped += 1
+                return None
+        self.last, self.t, self.odd = list(enc), t, None
+        return list(self.total)
+
+
+class Odometry:
+    """Position from the wheels, heading from the gyro."""
+
+    def __init__(self, fwd_per_mm=8.34, lat_per_mm=9.45, strafe_creep=-0.055):
+        self.kf, self.kl, self.creep = 1.0 / fwd_per_mm, 1.0 / lat_per_mm, strafe_creep
+        self.x = self.y = self.yaw = 0.0    # m, m, rad
+        self.vx = self.vy = self.wz = 0.0
+        self._enc = self._t = self._yaw_in = None
+
+    def update(self, enc, yaw_in, t):
+        """enc: running counts; yaw_in: gyro yaw (rad, CCW, not wrapped); t: s."""
+        if self._enc is None:
+            self._enc, self._t, self._yaw_in = list(enc), t, yaw_in
+            return
+        d = [a - b for a, b in zip(enc, self._enc)]
+        left = (-d[0] + d[1] + d[2] - d[3]) / 4.0 * self.kl          # mm
+        fwd = sum(d) / 4.0 * self.kf + self.creep * left
+        dyaw = yaw_in - self._yaw_in
+        mid = self.yaw + dyaw / 2.0
+        self.x += (fwd * math.cos(mid) - left * math.sin(mid)) / 1000.0
+        self.y += (fwd * math.sin(mid) + left * math.cos(mid)) / 1000.0
+        self.yaw += dyaw
+        dt = t - self._t
+        if dt > 1e-3:
+            self.vx, self.vy, self.wz = fwd / 1000.0 / dt, left / 1000.0 / dt, dyaw / dt
+        self._enc, self._t, self._yaw_in = list(enc), t, yaw_in
