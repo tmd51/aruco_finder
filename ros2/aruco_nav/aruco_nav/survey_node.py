@@ -27,20 +27,42 @@ LED = 25                                    # BCM
 
 
 class Led:
+    """The LED on BCM 25. On the Pi 5 the header is the chip labelled pinctrl-rp1;
+    which number that chip has depends on the kernel. Claiming pin 25 on another
+    chip also works, but lights nothing (20 Dec: no flash in the first runs)."""
+
     def __init__(self):
-        self.set, self.off = lambda on: None, None
+        self.set, self.off, self.where = lambda on: None, None, 'not found'
         try:
             import lgpio
-            for chip in (0, 4):
+        except ImportError:
+            self.where = 'lgpio missing'
+            return
+        chips = []
+        for n in range(12):
+            try:
+                h = lgpio.gpiochip_open(n)
+            except Exception:
+                continue
+            try:
+                label = str(lgpio.gpio_get_chip_info(h)[2])
+            except Exception:
+                label = ''
+            chips.append((0 if 'rp1' in label else 1, n, h, label))
+        chips.sort()
+        for _, n, h, label in chips:
+            if self.set.__name__ == '<lambda>' and self.where == 'not found':
                 try:
-                    h = lgpio.gpiochip_open(chip)
                     lgpio.gpio_claim_output(h, LED, 0)
-                    self.set = lambda on: lgpio.gpio_write(h, LED, int(on))
-                    return
+                    self.set = lambda on, h=h: lgpio.gpio_write(h, LED, int(on))
+                    self.where = 'gpiochip%d (%s)' % (n, label)
+                    continue
                 except Exception:
                     pass
-        except ImportError:
-            pass
+            try:
+                lgpio.gpiochip_close(h)
+            except Exception:
+                pass
 
     def flash(self, s=1.0):
         self.set(True)
@@ -76,6 +98,7 @@ class SurveyNode(Node):
         self.said, self.next_say, self.nagged, self.over, self.saved = 0, 0.0, 0.0, None, False
         self.late, self.last_tick, self.think_max = 0.0, None, 0.0
         self.led = Led()
+        self.get_logger().info('LED on BCM %d: %s' % (LED, self.led.where))
         self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
         self.pub_plan = self.create_publisher(Path, 'survey_plan', 5)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -177,6 +200,7 @@ class SurveyNode(Node):
         if self.count is None:
             self.count, self.said = now + 3.0, 0
             log.info('everything is ready. Driving in 3 s, Ctrl-C to stop')
+            self.led.flash(0.5)              # so you can see the LED works
         elif now >= self.count:
             self.s.start()
             self.said = 0
