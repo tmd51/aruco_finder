@@ -51,6 +51,29 @@ def test_odometry_directions():
     assert abs(o.y - 0.2) < 1e-6 and abs(o.x - 0.1) < 1e-6  # forward is now left
 
 
+def test_gyro_wander_is_learned_at_rest():
+    w, t, yaw = math.radians(0.05), 0.0, 0.0
+    o = Odometry()
+    enc = 0
+    for i in range(25 * 60):                                # a minute at rest
+        t += 0.04
+        yaw += w * 0.04
+        o.update([enc] * 4, yaw, t)
+    assert abs(math.degrees(o.yaw)) < 0.1 and abs(o.drift - w) < 0.1 * w
+    for i in range(25 * 60):                                # a minute driving
+        t += 0.04
+        yaw += w * 0.04
+        enc += 30
+        o.update([enc] * 4, yaw, t)
+    assert abs(math.degrees(o.yaw)) < 0.4                   # 3 deg without this
+    y0 = o.yaw
+    for i in range(25 * 5):                                 # turned by hand, wheels still
+        t += 0.04
+        yaw += math.radians(0.8)
+        o.update([enc] * 4, yaw, t)
+    assert math.degrees(o.yaw - y0) > 85
+
+
 def test_encoder_filter():
     f = EncoderFilter()
     f.update([1000] * 4, 0.0)

@@ -20,6 +20,7 @@ from . import grid_snap as gs
 WINDOW = 4                  # LiDAR turns used per fix
 SWEEP_START = math.pi / 2   # the LD19's zero mark: a turn starts at the robot's left
 LIDAR_X = 0.08255
+TOF_TILT = math.radians(15.0)     # use a ToF reading when within this of square to a wall
 TOF = {'left': (0.0, 0.0572, math.pi / 2), 'right': (0.0, -0.0572, -math.pi / 2),
        'rear': (-0.09525, 0.0, math.pi)}
 
@@ -38,7 +39,12 @@ def inverse(a):
     return (-c * a[0] - s * a[1], s * a[0] - c * a[1], -a[2])
 
 
+SIZES = {'test': (46.75, 93.12)}    # inside, measured by Tom 20 Dec 2026
+
+
 def table_cfg(table='test', width_in=0.0, length_in=0.0):
+    w, h = SIZES.get(table, (0.0, 0.0))
+    width_in, length_in = width_in or w, length_in or h
     ns = argparse.Namespace(table=table, table_w_in=width_in or None, table_l_in=length_in or None,
                             grid_in=7.0, wall_in=0.5, lidar_fwd_in=3.25, lidar_left=90.0,
                             min_mm=60.0, max_mm=1000.0)
@@ -159,7 +165,7 @@ class Tracker:
         return self.last
 
     def _tof_faces(self, now, yaw):
-        """ToF hits as wall faces, only when the robot is square to the walls."""
+        """ToF hits as wall faces, when the robot is roughly square to the walls."""
         te, tn = [], []
         for k, (t, m) in self.tof.items():
             if now - t > 0.3 or not math.isfinite(m) or not 0.015 <= m <= 0.25:
@@ -167,7 +173,7 @@ class Tracker:
             x, y, a = TOF[k]
             d = yaw + a
             q = round(d / (math.pi / 2.0))
-            if abs(wrap(d - q * math.pi / 2.0)) > math.radians(6.0):
+            if abs(wrap(d - q * math.pi / 2.0)) > TOF_TILT:
                 continue
             hx, hy = x + m * math.cos(a), y + m * math.sin(a)
             e = (math.cos(yaw) * hx - math.sin(yaw) * hy) * 1000.0

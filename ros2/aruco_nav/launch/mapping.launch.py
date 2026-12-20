@@ -1,8 +1,9 @@
 """Drive by keyboard while your localiser and slam_toolbox both run.
 
-    ros2 launch aruco_nav mapping.launch.py                     test table, with RViz
+    ros2 launch aruco_nav mapping.launch.py                     test table
     ros2 launch aruco_nav mapping.launch.py table:=competition
-    ros2 launch aruco_nav mapping.launch.py rviz:=false         over SSH
+    ros2 launch aruco_nav mapping.launch.py table_w_in:=48 table_l_in:=96     any other size
+RViz opens on the Pi's desktop and stays off over SSH.
 
 Robot at HOME facing North. Everything is recorded to ~/aruco_data/ros2/map_<time>/.
 """
@@ -16,6 +17,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 TOPICS = ['/scan', '/odom', '/imu', '/joint_states', '/cmd_vel', '/tof/left', '/tof/right', '/tof/rear',
           '/tf', '/tf_static', '/table_pose', '/pose', '/map', '/rosout']
@@ -31,11 +33,15 @@ def generate_launch_description():
             launch_arguments=args.items())
 
     return LaunchDescription([
-        DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('rviz', default_value='true' if os.environ.get('DISPLAY') else 'false'),
+        DeclareLaunchArgument('table_w_in', default_value='0.0'),       # 0 = the table's own size
+        DeclareLaunchArgument('table_l_in', default_value='0.0'),
         DeclareLaunchArgument('table', default_value='test', choices=['test', 'competition']),
         DeclareLaunchArgument('record', default_value='true'),
         Node(package='aruco_nav', executable='localiser_node', name='localiser_node', output='screen',
-             parameters=[{'run_dir': run, 'table': LaunchConfiguration('table')}]),
+             parameters=[{'run_dir': run, 'table': LaunchConfiguration('table'),
+                          'table_w_in': ParameterValue(LaunchConfiguration('table_w_in'), value_type=float),
+                          'table_l_in': ParameterValue(LaunchConfiguration('table_l_in'), value_type=float)}]),
         # before the includes: they set an 'rviz' argument of their own
         Node(package='rviz2', executable='rviz2', condition=IfCondition(LaunchConfiguration('rviz')),
              arguments=['-d', os.path.join(here, 'rviz', 'mapping.rviz')]),

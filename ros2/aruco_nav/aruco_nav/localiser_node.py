@@ -76,8 +76,6 @@ class LocaliserNode(Node):
         if self.start is None:
             self.k.set_pose(self.home)
             self.start, self.t0 = self.k.off, t
-            # slam_toolbox's map begins where the odometry began
-            self.static.sendTransform(self.transform('map', 'slam_map', m.header.stamp, self.start))
 
     def unwrap(self, yaw):
         if self.k.odom:
@@ -140,7 +138,12 @@ class LocaliserNode(Node):
                 log.info('found the walls: x %.1f in, y %.1f in, %+.1f deg from North. Ready to drive.'
                          % (x / 0.0254, y / 0.0254, math.degrees(wrap(a - math.pi / 2.0))))
                 self.homed = True
+                # slam_toolbox's map begins where the odometry began: line it up with
+                # the pose the walls gave, not with where HOME was supposed to be
+                self.start = self.k.off
+                self.static.sendTransform(self.transform('map', 'slam_map', self.get_clock().now().to_msg(), self.start))
             elif now - self.t0 > 6.0 and not self.lost['x']:
+                self.static.sendTransform(self.transform('map', 'slam_map', self.get_clock().now().to_msg(), self.start))
                 log.error('the walls are not where they should be from HOME. Check the placement and start again.')
                 self.lost['x'] = True
             return

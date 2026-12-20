@@ -82,13 +82,23 @@ class EncoderFilter:
 
 
 class Odometry:
-    """Position from the wheels, heading from the gyro."""
+    """Position from the wheels, heading from the gyro.
+
+    The gyro's zero wanders as it warms up (20 Dec: 0.005 deg/s before the drive,
+    0.05 after it). So whenever the wheels have been still for a second the heading
+    is held, the wander is measured, and it is taken off while driving.
+    """
+    REST_S = 1.0                            # wheels still this long before trusting it
+    REST_RATE = math.radians(0.4)           # averaged over the rest: more than this is real turning
+    TURN_RATE = math.radians(3.0)           # in one step: picked up, or pushed
 
     def __init__(self, fwd_per_mm=8.34, lat_per_mm=9.45, strafe_creep=-0.055):
         self.kf, self.kl, self.creep = 1.0 / fwd_per_mm, 1.0 / lat_per_mm, strafe_creep
         self.x = self.y = self.yaw = 0.0    # m, m, rad
         self.vx = self.vy = self.wz = 0.0
         self._enc = self._t = self._yaw_in = None
+        self.drift = 0.0                    # rad/s, gyro wander
+        self._still = self._rest = None
 
     def update(self, enc, yaw_in, t):
         """enc: running counts; yaw_in: gyro yaw (rad, CCW, not wrapped); t: s."""
@@ -98,12 +108,30 @@ class Odometry:
         d = [a - b for a, b in zip(enc, self._enc)]
         left = (-d[0] + d[1] + d[2] - d[3]) / 4.0 * self.kl          # mm
         fwd = sum(d) / 4.0 * self.kf + self.creep * left
-        dyaw = yaw_in - self._yaw_in
+        dt = t - self._t
+        dyaw = self._heading_step(any(d), yaw_in, t, dt)
         mid = self.yaw + dyaw / 2.0
         self.x += (fwd * math.cos(mid) - left * math.sin(mid)) / 1000.0
         self.y += (fwd * math.sin(mid) + left * math.cos(mid)) / 1000.0
         self.yaw += dyaw
-        dt = t - self._t
         if dt > 1e-3:
             self.vx, self.vy, self.wz = fwd / 1000.0 / dt, left / 1000.0 / dt, dyaw / dt
         self._enc, self._t, self._yaw_in = list(enc), t, yaw_in
+
+    def _heading_step(self, moved, yaw_in, t, dt):
+        raw = yaw_in - self._yaw_in
+        if moved or self._still is None or abs(raw) > self.TURN_RATE * max(dt, 0.01):
+            self._still, self._rest = t, None
+            return raw - self.drift * dt
+        if t - self._still < self.REST_S:
+            return raw - self.drift * dt
+        if self._rest is None:
+            self._rest = (t, yaw_in)
+        t0, y0 = self._rest
+        if t - t0 > 0.2 and abs(yaw_in - y0) / (t - t0) > self.REST_RATE:
+            self._still, self._rest = t, None
+            return raw - self.drift * dt
+        if t - t0 >= 3.0:                   # a fresh measurement every 3 s of rest
+            self.drift += 0.5 * ((yaw_in - y0) / (t - t0) - self.drift)
+            self._rest = (t, yaw_in)
+        return 0.0

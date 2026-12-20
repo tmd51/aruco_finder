@@ -28,7 +28,7 @@ def generate_launch_description():
                     output='screen', **kw)
 
     return LaunchDescription([
-        DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('rviz', default_value='true' if os.environ.get('DISPLAY') else 'false'),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': ParameterValue(Command(['xacro ', urdf]), value_type=str)}]),
         hw('pico_node'),
