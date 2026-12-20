@@ -195,13 +195,21 @@ class Planner:
         return path
 
     def go_to(self, walls, known, start, x, y, heading):
+        """Route to (x, y) arriving facing heading. If it can't be reached, the
+        reachable spot nearest to it, as the crow flies."""
         r = self.solve(walls, known, start)
         if r is None:
             return None
         d, pre, dark = r
         m = self.m
-        D = d.reshape(4, m.ny, m.nx)[heading] + np.hypot(m.X - x, m.Y - y) / 20.0
-        if not np.isfinite(D).any():
+        T = d.reshape(4, m.ny, m.nx)[heading]
+        if not np.isfinite(T).any():
             return None
-        k = heading * self.n + int(np.argmin(D))
-        return Plan(self.cut(self.walk(pre, k), dark), 0.0, 0, float(d[k]), k)
+        goal = heading * self.n + min(m.ny - 1, int(y // CELL)) * m.nx + min(m.nx - 1, int(x // CELL))
+        if not np.isfinite(d[goal]):
+            # never trade distance for time here: at half speed that made it stop
+            # short and park (20 Dec 2026)
+            far = np.where(np.isfinite(T), np.hypot(m.X - x, m.Y - y), np.inf)
+            goal = heading * self.n + int(np.argmin(far + 1e-3 * np.nan_to_num(T, posinf=0.0)))
+        path = self.walk(pre, goal)
+        return Plan(self.cut(path, dark), 0.0, 0, float(d[goal]), goal)

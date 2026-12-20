@@ -34,8 +34,9 @@ def test_planner_goes_round_a_wall():
 def test_whole_survey_in_simulation():
     pytest.importorskip('cv2')
     import survey_sim as S
-    r = S.simulate(S.World(S.TABLE), S.TAGS[1], seed=1, limit=150.0)
-    assert r['found'] == 4 and r['hits'] == 0 and r['t_all'] < 90
+    # at half speed: 20 Dec 2026 it parked short of HOME at speed:=0.5
+    r = S.simulate(S.World(S.TABLE), S.TAGS[1], seed=1, limit=250.0, v_fwd=80.0, v_side=42.5, v_rev=47.5)
+    assert r['found'] == 4 and r['hits'] == 0 and r['t_all'] < 150
     assert r['tag_err'] < 25 and r['home'] < 40
     assert math.isfinite(r['gap'])
 

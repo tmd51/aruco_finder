@@ -200,6 +200,16 @@ class Survey:
                     self.state = 'done'
                 return True
             self.lost_t = None
+            gx, gy, _ = self.planner.state(plan.goal)
+            if math.hypot(gx - self.home[0], gy - self.home[1]) > 60.0:
+                # HOME can't be reached on this map: as near as it can, then stop
+                _, x, y, _ = self.poses[-1]
+                if math.hypot(gx - x, gy - y) < 40.0:
+                    self.why += ', HOME not reachable, stopped %.0f in from it' % (
+                        math.hypot(x - self.home[0], y - self.home[1]) / IN)
+                    self.event('end', 'HOME not reachable')
+                    self.state = 'done'
+                    return False
         with self.lock:
             if self.state == state:
                 self.plan, self.path, self.k = plan, plan.path, 0
