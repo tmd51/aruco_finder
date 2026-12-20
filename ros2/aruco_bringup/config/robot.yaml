@@ -5,9 +5,10 @@ pico_node:
     port: /dev/ttyACM0
     max_vx: 0.20            # m/s
     max_vy: 0.15
-    max_wz: 0.8             # rad/s
+    max_wz: 1.0             # rad/s
     max_duty: 0.60
     cmd_timeout_s: 0.3      # stop when /cmd_vel goes quiet
+    heading_hold: true      # keep the heading on straight moves (the survey steers itself)
 lidar_node:
   ros__parameters:
     port: /dev/ttyUSB0

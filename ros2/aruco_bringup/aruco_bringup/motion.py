@@ -135,3 +135,30 @@ class Odometry:
             self.drift += 0.5 * ((yaw_in - y0) / (t - t0) - self.drift)
             self._rest = (t, yaw_in)
         return 0.0
+
+
+class HeadingHold:
+    """Keeps the robot pointing the way it was when a straight move started.
+
+    20 Dec, no correction: a strafe right turned it 33 deg per metre, a strafe left
+    17 deg per metre, forward 1.5. Asking for a turn always wins over the hold.
+    """
+    SETTLED = 0.10                          # rad/s: the last turn has finished
+
+    def __init__(self, kp=3.0, ki=3.0, limit=0.5):
+        self.kp, self.ki, self.limit = kp, ki, limit
+        self.target, self.sum, self.t = None, 0.0, None
+
+    def update(self, vx, vy, wz, yaw, rate, t):
+        """Asked-for speeds + measured yaw (rad) and turn rate -> turn rate to use."""
+        dt, self.t = 0.0 if self.t is None else min(0.2, max(0.0, t - self.t)), t
+        if abs(wz) > 1e-3 or math.hypot(vx, vy) < 0.005 or yaw is None:
+            self.target, self.sum = None, 0.0
+            return wz
+        if self.target is None:
+            if abs(rate) > self.SETTLED:
+                return 0.0
+            self.target = yaw
+        e = (self.target - yaw + math.pi) % (2.0 * math.pi) - math.pi
+        self.sum = max(-0.3, min(0.3, self.sum + self.ki * e * dt))
+        return max(-self.limit, min(self.limit, self.kp * e + self.sum))

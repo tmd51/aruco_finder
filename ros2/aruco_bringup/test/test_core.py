@@ -9,7 +9,7 @@ import tty
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from aruco_bringup.drivers import lidar                                          # noqa: E402
-from aruco_bringup.motion import COUNTS_PER_REV, EncoderFilter, Odometry, ramp, twist_to_duty  # noqa: E402
+from aruco_bringup.motion import COUNTS_PER_REV, EncoderFilter, HeadingHold, Odometry, ramp, twist_to_duty  # noqa: E402
 from aruco_bringup.scan import N_BINS, STEP, sweep_to_ranges                     # noqa: E402
 
 
@@ -119,3 +119,18 @@ def test_lidar_keeps_every_packet():
 
 def test_counts_per_rev():
     assert COUNTS_PER_REV == 1257
+
+
+def test_heading_hold_beats_the_strafe_skew():
+    """20 Dec: 33 deg per metre to the right with no correction."""
+    h, yaw, rate, late = HeadingHold(), 0.0, 0.0, [0.0] * 3
+    worst = 0.0
+    for k in range(200):                    # 1 m at 0.1 m/s, 20 Hz, 0.15 s lag
+        wz = h.update(0.0, -0.1, 0.0, late[0], rate, k * 0.05)
+        rate = wz - math.radians(33.0) * 0.1
+        yaw += rate * 0.05
+        late = late[1:] + [yaw]
+        worst = max(worst, abs(yaw))
+    assert worst < math.radians(2.0) and abs(yaw) < math.radians(0.3)
+    assert h.update(0.0, 0.0, 0.5, yaw, 0.0, 11.0) == 0.5       # a turn is never fought
+    assert h.target is None

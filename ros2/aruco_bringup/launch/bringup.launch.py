@@ -23,15 +23,16 @@ def generate_launch_description():
                         'urdf', 'aruco_mecanum.urdf.xacro')
     cfg = os.path.join(here, 'config', 'robot.yaml')
 
-    def hw(name, **kw):
-        return Node(package='aruco_bringup', executable=name, name=name, parameters=[cfg],
+    def hw(name, *more, **kw):
+        return Node(package='aruco_bringup', executable=name, name=name, parameters=[cfg, *more],
                     output='screen', **kw)
 
     return LaunchDescription([
         DeclareLaunchArgument('rviz', default_value='true' if os.environ.get('DISPLAY') else 'false'),
+        DeclareLaunchArgument('heading_hold', default_value='true'),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': ParameterValue(Command(['xacro ', urdf]), value_type=str)}]),
-        hw('pico_node'),
+        hw('pico_node', {'heading_hold': ParameterValue(LaunchConfiguration('heading_hold'), value_type=bool)}),
         hw('lidar_node'),
         hw('sensors_node', additional_env={
             'PYTHONPATH': LIBS + os.pathsep + os.environ.get('PYTHONPATH', '')}),

@@ -19,6 +19,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import LaserScan, Range
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
+from std_msgs.msg import Bool
 from visualization_msgs.msg import Marker
 
 from .tracker import Tracker, compose, table_cfg, wrap
@@ -42,7 +43,7 @@ class LocaliserNode(Node):
         run = p('run_dir', '')
         self.k, self.start, self.waiting = Tracker(self.cfg), None, deque(maxlen=5)
         self.t0, self.lost, self.homed = None, {'x': False, 'y': False}, False
-        self.slam, self.past = None, deque(maxlen=200)
+        self.slam, self.past, self.stamp = None, deque(maxlen=200), None
         self.tf, self.static = TransformBroadcaster(self), StaticTransformBroadcaster(self)
         self.pub = self.create_publisher(PoseStamped, 'table_pose', 10)
         self.pub_path = self.create_publisher(Path, 'table_path', 5)
@@ -50,6 +51,7 @@ class LocaliserNode(Node):
         self.path.header.frame_id = 'map'
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.pub_table = self.create_publisher(Marker, 'table_outline', latched)
+        self.pub_ready = self.create_publisher(Bool, 'table_ready', latched)
         self.outline()
         self.create_subscription(Odometry, 'odom', self.on_odom, 50)
         self.create_subscription(LaserScan, 'scan', self.on_scan, 10)
@@ -72,6 +74,7 @@ class LocaliserNode(Node):
     # ---- inputs
     def on_odom(self, m):
         t, q = secs(m.header.stamp), m.pose.pose
+        self.stamp = m.header.stamp
         self.k.add_odom(t, q.position.x, q.position.y, self.unwrap(yaw_of(q.orientation)))
         if self.start is None:
             self.k.set_pose(self.home)
@@ -112,7 +115,7 @@ class LocaliserNode(Node):
         t, pose, stamp = self.k.odom[-1][0], self.k.pose(), self.get_clock().now()
         self.tf.sendTransform(self.transform('map', 'odom', (stamp + Duration(seconds=0.1)).to_msg(), self.k.off))
         ps = PoseStamped()
-        ps.header.stamp, ps.header.frame_id = stamp.to_msg(), 'map'
+        ps.header.stamp, ps.header.frame_id = self.stamp, 'map'      # when it was there
         ps.pose.position.x, ps.pose.position.y = pose[0], pose[1]
         ps.pose.orientation.z, ps.pose.orientation.w = math.sin(pose[2] / 2.0), math.cos(pose[2] / 2.0)
         self.pub.publish(ps)
@@ -138,6 +141,7 @@ class LocaliserNode(Node):
                 log.info('found the walls: x %.1f in, y %.1f in, %+.1f deg from North. Ready to drive.'
                          % (x / 0.0254, y / 0.0254, math.degrees(wrap(a - math.pi / 2.0))))
                 self.homed = True
+                self.pub_ready.publish(Bool(data=True))
                 # slam_toolbox's map begins where the odometry began: line it up with
                 # the pose the walls gave, not with where HOME was supposed to be
                 self.start = self.k.off
