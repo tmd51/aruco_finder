@@ -74,11 +74,12 @@ def blocks_view(world, cx, cy, tx, ty):
     return False
 
 
-def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, log=None, **kw):
+def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, log=None, plan_lag=0.0, **kw):
     rnd, nr = random.Random(seed), np.random.default_rng(seed)
     home = (171.5, 184.15, math.pi / 2)
     cfg = T.table_cfg('test', world.W / IN, world.L / IN)
     trk, sv = T.Tracker(cfg), Survey(world.W, world.L, home, **kw)
+    sv.lag = plan_lag or None
     x, y, yaw = home[0] + rnd.uniform(-8, 8), home[1] + rnd.uniform(-8, 8), home[2] + math.radians(rnd.uniform(-2, 2))
     ox = oy = oa = 0.0
     kf, kl, creep = 1 + rnd.uniform(-.04, .04), 1 + rnd.uniform(-.06, .06), rnd.uniform(-.04, .04)
@@ -91,7 +92,7 @@ def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, l
     err, think_s, want = [], [], (0.0, 0.0, 0.0)
     angs = -math.pi + np.arange(504) * 2 * math.pi / 504
     blind = (np.degrees(angs) > 120) | (np.degrees(angs) < -116)
-    sv_mask, touching = sv.view.mask, False
+    sv_mask, touching, late = sv.view.mask, False, None
     while t < limit and sv.state != 'done':
         n, t = n + 1, t + dt
         wait.append(want)
@@ -152,10 +153,17 @@ def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, l
             sv.add_picture(*pics.pop(0))
         if sv.state == 'wait' and t > 1.5:
             sv.start()
-        if plan_at is None or t >= plan_at:
+        if late and t >= late[0]:           # a plan that took plan_lag to make arrives now
+            if sv.state == late[1]:
+                sv.adopt(late[2])
+            late = None
+        if (plan_at is None or t >= plan_at) and late is None:
             t0 = time.time()
+            st, sv.made = sv.state, None
             sv.think()
             think_s.append(time.time() - t0)
+            if plan_lag and sv.state == st and sv.made is not None:
+                late = (t + plan_lag, st, sv.made)
             plan_at = t + plan_s
         if log and n % 200 == 0:
             log(t, sv, (x, y, yaw))

@@ -35,7 +35,8 @@ def test_whole_survey_in_simulation():
     pytest.importorskip('cv2')
     import survey_sim as S
     # at half speed: 20 Dec 2026 it parked short of HOME at speed:=0.5
-    r = S.simulate(S.World(S.TABLE), S.TAGS[1], seed=1, limit=250.0, v_fwd=80.0, v_side=42.5, v_rev=47.5)
+    r = S.simulate(S.World(S.TABLE), S.TAGS[1], seed=1, limit=250.0, v_fwd=80.0, v_side=42.5, v_rev=47.5,
+                   plan_lag=2.0)     # and plans arriving 2 s late, as on the Pi
     assert r['found'] == 4 and r['hits'] == 0 and r['t_all'] < 150
     assert r['tag_err'] < 25 and r['home'] < 40
     assert math.isfinite(r['gap'])

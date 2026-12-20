@@ -21,7 +21,7 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 
 from .survey import IN, VALUES, Survey
-from .tracker import table_cfg
+from .tracker import table_cfg, wrap
 
 LED = 25                                    # BCM
 
@@ -239,7 +239,7 @@ class SurveyNode(Node):
             lines.append('  glimpsed but not confirmed: %s' % ', '.join(map(str, r['seen_once'])))
         lines += ['', '  robot is at: rear %.2f in from the south wall, left side %.2f in from the west wall'
                   % ((y - 95.25) / IN, (x - 57.2) / IN),
-                  '  heading %+.1f deg from North (check these with a ruler)' % math.degrees(a - math.pi / 2.0),
+                  '  heading %+.1f deg from North (check these with a ruler)' % math.degrees(wrap(a - math.pi / 2.0)),
                   '  saved in %s' % self.run_dir, '=' * 62]
         log.info('\n'.join(lines))
         try:

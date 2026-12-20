@@ -6,6 +6,7 @@ Millimetres and radians in the table frame, as in survey_map.py.
 import math
 import statistics
 import threading
+import time
 from collections import deque
 
 import numpy as np
@@ -73,6 +74,7 @@ class Survey:
         self.events, self.pictures, self.stops = [], 0, 0
         self.lost_t = None
         self.why = ''
+        self.plan_time, self.lag, self.made = 0.4, None, None
         self.walls = self.m.walls()
 
     # ---- inputs -----------------------------------------------------------
@@ -139,24 +141,31 @@ class Survey:
         self.t0, self.state = self.poses[-1][0], 'search'
 
     def begin_from(self):
-        """Where the robot will be when a new plan is ready."""
+        """Where the robot will be when a new plan is ready: plans took up to 2.4 s
+        on the Pi (20 Dec), and a plan that begins behind the robot made it back up."""
         t, x, y, a = self.poses[-1]
         if self.turn_to is not None:
             return x, y, self.turn_to
         h = round(a / QUARTER) % 4
         if self.path and self.k < len(self.path):
-            left = self.speed * 0.35
+            left = self.speed * (self.plan_time + 0.15)
             for p in self.path[self.k:]:
-                if p[2] != h:
-                    break
-                d = math.hypot(p[0] - x, p[1] - y)
-                if d > left:
+                if p[2] != h or math.hypot(p[0] - x, p[1] - y) > left:
                     return p
         return x, y, h
 
+    def adopt(self, plan):
+        """Take a new plan, starting from its point nearest the robot now."""
+        with self.lock:
+            _, x, y, a = self.poses[-1]
+            n = min(len(plan.path), 80)
+            d = [math.hypot(p[0] - x, p[1] - y) for p in plan.path[:n]]
+            k = min(range(n), key=lambda q: (round(d[q] / 15.0), -q))
+            self.plan, self.path, self.k = plan, plan.path, k
+
     def think(self):
         """One planning pass. Returns False when the survey is over."""
-        state = self.state
+        t0, state = time.monotonic(), self.state
         if state not in ('search', 'home'):
             return state != 'done'
         est = self.tags.estimates()
@@ -210,9 +219,11 @@ class Survey:
                     self.event('end', 'HOME not reachable')
                     self.state = 'done'
                     return False
-        with self.lock:
-            if self.state == state:
-                self.plan, self.path, self.k = plan, plan.path, 0
+        dt = self.lag if self.lag is not None else time.monotonic() - t0
+        self.plan_time = dt if dt > self.plan_time else 0.8 * self.plan_time + 0.2 * dt
+        if self.state == state and self.lag is None:
+            self.adopt(plan)
+        self.made = plan                    # (the simulator hands it over late)
         return True
 
     def finish(self, why):
@@ -252,6 +263,16 @@ class Survey:
             self.speed, self.slow_t = max(0.0, self.speed - 320.0 * dt), None
             return 0.0, 0.0, 0.0
         h = round(a / QUARTER) % 4
+        # a plan made while it was still turning can begin with turns on the spot
+        # it has already done: skip to its current heading (20 Dec: it swung
+        # West-North-West 13 times on plans that arrived 1-2 s late)
+        q = self.k
+        while path[q][2] != h and q + 1 < len(path) and math.hypot(
+                path[q + 1][0] - path[q][0], path[q + 1][1] - path[q][1]) < 1.0:
+            q += 1
+            if path[q][2] == h:
+                self.k = q
+                break
         # progress: the nearest point of this straight-heading stretch
         end = self.k
         if path[self.k][2] == h:
