@@ -90,7 +90,7 @@ class SurveyNode(Node):
             cam = None
         self.s = Survey(cfg['W'], cfg['L'], home, cam, p('budget_s', 240.0), p('v_forward', 160.0),
                         p('v_side', 85.0), p('v_reverse', 95.0), p('turn_rate', 1.0), p('home_skip_in', 14.0),
-                        p('cam_delay_s', 0.2), p('go_home', True))
+                        p('cam_delay_s', 0.2), p('go_home', True), tour=p('tour', True))
         self.wait_for_go, self.go = p('wait', False), False
         self.ready, self.count, self.scans = False, None, deque(maxlen=5)
         self.pic_t = self.scan_t = self.pose_t = self.born = time.monotonic()
@@ -144,7 +144,7 @@ class SurveyNode(Node):
     def think(self):
         while self.alive:
             t = time.monotonic()
-            if self.s.state in ('search', 'home'):
+            if self.s.state in ('search', 'tour', 'home'):
                 try:
                     self.s.think()
                 except Exception as e:
@@ -158,13 +158,13 @@ class SurveyNode(Node):
         self.led.tick()
         if s.state == 'wait':
             return self.get_ready(now)
-        if self.last_tick and s.state in ('search', 'home'):
+        if self.last_tick and s.state in ('search', 'tour', 'home'):
             self.late = max(self.late, now - self.last_tick)
         self.last_tick = now
         m = Twist()
         quiet = [n for n, t, lim in (('position', self.pose_t, 0.4), ('LiDAR', self.scan_t, 0.6),
                                      ('camera', self.pic_t, 2.0)) if now - t > lim]
-        if quiet and s.state == 'home' and quiet == ['camera']:
+        if quiet and s.state in ('tour', 'home') and quiet == ['camera']:
             quiet = []                      # not needed on the way back
         if quiet:
             s.speed = 0.0
@@ -219,8 +219,16 @@ class SurveyNode(Node):
                          % (t, what, VALUES[what], '' if VALUES[what] == 1 else 's', x / IN, y / IN))
             elif kind == 'stop':
                 log.warning('t %3.0f s  stopped: %s, planning another way' % (t, what))
+            elif kind == 'end' and what.startswith('tour over'):
+                log.info('t %3.0f s  TOUR OVER: %s%s' % (t, what[11:], '. Going home' if s.go_home else ''))
             elif kind == 'end':
-                log.info('t %3.0f s  SEARCH OVER: %s%s' % (t, what, '. Going home' if s.go_home else ''))
+                log.info('t %3.0f s  SEARCH OVER: %s%s' % (t, what, '' if s.state == 'tour' else
+                                                             '. Going home' if s.go_home else ''))
+            elif kind == 'tour':
+                log.info('t %3.0f s  now driving to each tag and standing on it, to map the race routes' % t)
+            elif kind == 'at':
+                self.led.flash()
+                log.info('t %3.0f s  ON TAG %d (%.1f s from %s)' % (t, what, s.legs[-1]['seconds'], s.legs[-1]['start']))
         t = s.elapsed()
         if t >= self.next_say and s.state == 'search':
             self.next_say = t - t % 10.0 + 10.0
@@ -259,6 +267,11 @@ class SurveyNode(Node):
         for e in r['tags']:
             lines.append('   %d     %2d      %6.1f   %6.1f      %4.0f s       %3d'
                          % (e['id'], e['value'], e['x_in'], e['y_in'], e['t_first'] - self.s.t0, e['pictures']))
+        if r['legs']:
+            lines += ['', '  driven: ' + ',  '.join('%s > %s %.0f s' % (
+                'search' if g['start'] == 'search' else g['start'], g['end'], g['seconds']) for g in r['legs'])]
+        if r['not_stood_on']:
+            lines.append('  NOT reached in the tour: tag %s' % ', '.join(map(str, r['not_stood_on'])))
         if r['seen_once']:
             lines.append('  glimpsed but not confirmed: %s' % ', '.join(map(str, r['seen_once'])))
         lines += ['', '  robot is at: rear %.2f in from the south wall, left side %.2f in from the west wall'

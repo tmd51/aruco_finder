@@ -39,6 +39,7 @@ def test_whole_survey_in_simulation():
                    plan_lag=2.0)     # and plans arriving 2 s late, as on the Pi
     assert r['found'] == 4 and r['hits'] == 0 and r['t_all'] < 150
     assert r['tag_err'] < 25 and r['home'] < 40
+    assert r['unvisited'] == [] and len(r['legs']) >= 4      # stood on every tag (30 Dec)
     assert math.isfinite(r['gap'])
 
 

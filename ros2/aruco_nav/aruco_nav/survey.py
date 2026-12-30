@@ -51,7 +51,7 @@ class Tags:
 
 class Survey:
     def __init__(self, width, length, home, cam=None, budget_s=240.0, v_fwd=160.0, v_side=85.0, v_rev=95.0,
-                 turn_rate=1.0, home_skip_in=14.0, cam_delay=0.2, go_home=True, say=print):
+                 turn_rate=1.0, home_skip_in=14.0, cam_delay=0.2, go_home=True, say=print, tour=True):
         self.m = SurveyMap(width, length)
         self.view = CamView(self.m, cam)
         self.cover = Cover(self.m, self.view, home_skip_in * IN)
@@ -62,7 +62,9 @@ class Survey:
         self.home = home
         self.poses = deque(maxlen=600)      # (t, x, y, unwrapped yaw)
         self.track = []                     # every 0.25 s, for the record
-        self.state = 'wait'                 # wait, search, home, done
+        self.state = 'wait'                 # wait, search, tour, home, done
+        self.tour, self.visit, self.legs, self.target, self.leg_t = tour, set(), [], None, None
+        self.t_tour, self.still, self.skipped = None, None, []
         self.t0 = self.t_all = None
         self.plan, self.k, self.path = None, 0, []
         self.lock = threading.RLock()
@@ -166,7 +168,7 @@ class Survey:
     def think(self):
         """One planning pass. Returns False when the survey is over."""
         t0, state = time.monotonic(), self.state
-        if state not in ('search', 'home'):
+        if state not in ('search', 'tour', 'home'):
             return state != 'done'
         est = self.tags.estimates()
         self.m.tags = [(e['x'], e['y']) for e in est.values()]
@@ -193,17 +195,34 @@ class Survey:
                 elif self.poses[-1][0] - self.lost_t > 1.5 and self.m.block.any():
                     self.lost_t = None
                     self.m.block[:] = False         # boxed in by its own marks: look again
+                    self.m.noturn[:] = False
                 elif self.poses[-1][0] - self.lost_t > 3.0:
                     self.finish(self.planner.why)
                 return True
             self.lost_t = None
+        elif state == 'tour':
+            _, x, y, _ = self.poses[-1]
+            if self.still is None or math.hypot(x - self.still[1], y - self.still[2]) > 20.0:
+                self.still = (self.poses[-1][0], x, y)
+            elif self.poses[-1][0] - self.still[0] > 6.0 and self.target is not None:
+                # standing still and not on the tag: give up on it rather than wait
+                self.event('stop', 'could not get onto tag %d, skipping it' % self.target)
+                self.visit.discard(self.target)
+                self.skipped.append(self.target)
+                self.target, self.still, self.planner.goal = None, None, None
+            plan = self.next_tag(walls, known, start, est)
+            if plan is False:
+                return True                 # out of date: plan again next pass
+            if plan is None:
+                return self.think()
         else:
             plan = self.planner.go_to(walls, known, start, self.home[0], self.home[1], 1)
             if plan is None:
                 if self.lost_t is None:
                     self.lost_t = self.poses[-1][0]
-                elif self.poses[-1][0] - self.lost_t > 2.0 and self.m.block.any():
+                elif self.poses[-1][0] - self.lost_t > 2.0 and (self.m.block.any() or self.m.noturn.any()):
                     self.m.block[:] = False
+                    self.m.noturn[:] = False
                 elif self.poses[-1][0] - self.lost_t > 5.0:
                     self.why += ', no way home found'
                     self.state = 'done'
@@ -231,7 +250,60 @@ class Survey:
         self.event('end', why)
         with self.lock:
             self.path, self.plan = [], None
-            self.state = 'home' if self.go_home else 'done'
+            if self.tour and why == 'all 4 tags found' and self.elapsed() < self.budget - 5.0:
+                # drive the race routes now: maps the floor on them, proves every tag
+                # can be stood on, and times the legs (Tom 30 Dec: tags are mostly
+                # seen over walls, with no mapped way to them)
+                self.state, self.visit, self.leg_t, self.target = 'tour', set(VALUES), (self.elapsed(), 'search'), None
+                self.event('tour', 'driving to each tag')
+            else:
+                self.state = 'home' if self.go_home else 'done'
+
+    def next_tag(self, walls, known, start, est):
+        """Plan to the nearest tag not yet stood on. None (and on to HOME) when all
+        are done or time is short."""
+        tags = {t: (est[t]['x'], est[t]['y']) for t in self.visit if t in est}
+        plans, home_s = self.planner.to_tags(walls, known, start, tags, self.home)
+        left = self.budget - self.elapsed()
+        # the survey may end anywhere (Tom's rules): the tour uses the whole budget,
+        # the drive HOME comes after it
+        del home_s
+        ok = {t: p for t, p in plans.items() if p.time < left}
+        if not tags or not ok:
+            why = 'stood on every tag' if not tags else 'time is short' if plans else \
+                'no way found to tag ' + ', '.join(map(str, sorted(tags)))
+            self.t_tour = self.elapsed()
+            self.event('end', 'tour over: ' + why)
+            self.state, self.target = ('home' if self.go_home else 'done'), None
+            return None
+        t = min(ok, key=lambda q: ok[q].time)
+        with self.lock:                     # the steering may have just stood on it
+            if t not in self.visit:
+                return False
+            if t != self.target:
+                self.target, self.planner.goal = t, None
+        return ok[t]
+
+    def on_tag(self):
+        """In the tour: is the target tag under the body now?"""
+        if self.target is None:
+            return False
+        est = self.tags.estimates().get(self.target)
+        if est is None:
+            return False
+        _, x, y, a = self.poses[-1]
+        c, s = math.cos(a), math.sin(a)
+        dx, dy = est['x'] - x, est['y'] - y
+        f, l = c * dx + s * dy, -s * dx + c * dy
+        if not (-REAR + 8.0 < f < FRONT - 8.0 and abs(l) < HALF - 8.0):
+            return False
+        now = self.elapsed()
+        self.legs.append(dict(start=self.leg_t[1], end=self.target, seconds=round(now - self.leg_t[0], 1)))
+        self.leg_t = (now, self.target)
+        self.event('at', self.target)
+        self.visit.discard(self.target)
+        self.target, self.path, self.planner.goal = None, [], None
+        return True
 
     def searched(self):
         todo, floor = self.cover.todo(self.walls)
@@ -244,7 +316,10 @@ class Survey:
             return self._step(dt)
 
     def _step(self, dt):
-        if self.state not in ('search', 'home') or len(self.poses) < 2:
+        if self.state == 'tour' and len(self.poses) >= 2 and self.on_tag():
+            self.speed = 0.0
+            return 0.0, 0.0, 0.0
+        if self.state not in ('search', 'tour', 'home') or len(self.poses) < 2:
             self.speed = 0.0
             return 0.0, 0.0, 0.0
         t, x, y, a = self.poses[-1]
@@ -298,6 +373,9 @@ class Survey:
                 self.speed = max(0.0, self.speed - 400.0 * dt)
                 return 0.0, 0.0, wz
             if self.state == 'home' and h == 1 and math.hypot(x - self.home[0], y - self.home[1]) < 40.0:
+                if self.leg_t and self.leg_t[1] != 'search':
+                    self.legs.append(dict(start=self.leg_t[1], end='HOME',
+                                          seconds=round(self.elapsed() - self.leg_t[0], 1)))
                 self.state = 'done'
             self.speed = 0.0
             return 0.0, 0.0, wz
@@ -374,6 +452,10 @@ class Survey:
             _, x, y, a = self.poses[-1]
             if side:
                 self.m.mark_block(x, y, a, SIDE.index(side))
+            elif why == 'no room to turn':
+                # the map said it could turn here; the live readings said no. Without
+                # this it planned the same turn again and again (simulation, 30 Dec)
+                self.m.noturn |= np.hypot(self.m.X - x, self.m.Y - y) < 50.0
             self.path, self.planner.goal = [], None
 
     def stuck(self, t, x, y, v):
@@ -396,7 +478,11 @@ class Survey:
 
     # ---- results ----------------------------------------------------------
     def result(self):
-        return dict(version='survey-v1', table_mm=[self.m.W, self.m.L], why=self.why, seconds=self.t_all,
+        known = self.m.known()
+        seen = [''.join('#' if w else '.' if k else '?' for w, k in zip(wr, kr)) for wr, kr in zip(self.walls, known)]
+        return dict(version='survey-v2', table_mm=[self.m.W, self.m.L], why=self.why, seconds=self.t_all,
+                    seen=seen, legs=self.legs, tour_end_s=self.t_tour,
+                    not_stood_on=sorted(set(self.visit) | set(self.skipped)) if self.t_tour is not None else [],
                     searched=round(float(self.searched()), 3), pictures=self.pictures, stops=self.stops,
                     tags=list(self.tags.estimates().values()),
                     seen_once=sorted(set(self.tags.seen) - set(self.tags.estimates())),

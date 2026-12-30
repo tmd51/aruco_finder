@@ -171,7 +171,8 @@ def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, l
     miss = [math.hypot(e['x'] - tags[i][0] * IN, e['y'] - tags[i][1] * IN) for i, e in est.items()]
     return dict(sv=sv, found=len(est), t_all=sv.t_all if sv.t_all is not None else limit, t_end=t, hits=hits, gap=gap,
                 err=max(err), tag_err=max(miss, default=0), first={i: e['t_first'] - sv.t0 for i, e in est.items()},
-                stops=sv.stops, why=sv.why, path=path, think=think_s, home=math.hypot(x - home[0], y - home[1]),
+                stops=sv.stops, why=sv.why, legs=sv.legs, unvisited=sorted(set(sv.visit) | set(sv.skipped)) if sv.t_tour is not None else [4],
+                t_tour=sv.t_tour, path=path, think=think_s, home=math.hypot(x - home[0], y - home[1]),
                 searched=float(sv.searched()))
 
 
@@ -204,9 +205,9 @@ def random_tags(rnd, walls, w=46.75, l=93.12):
 
 
 def show(name, r):
-    print('%-16s found %d in %5.1f s  (first seen %s)  searched %3.0f %%  hits %d, closest %4.1f mm, stops %d, '
+    print('%-16s tour %s %s | found %d in %5.1f s  (first seen %s)  searched %3.0f %%  hits %d, closest %4.1f mm, stops %d, '
           'position err %2.0f, tag err %2.0f mm, back at %.0f mm, plan %.2f s  %s'
-          % (name, r['found'], r['t_all'], ' '.join('%d:%.0f' % q for q in sorted(r['first'].items())),
+          % (name, 'to %.0f s' % r['t_tour'] if r['t_tour'] else '-', ' '.join('%s>%s %.0f' % (g['start'], g['end'], g['seconds']) for g in r['legs']) + (' MISSED %s' % r['unvisited'] if r['unvisited'] else ''), r['found'], r['t_all'], ' '.join('%d:%.0f' % q for q in sorted(r['first'].items())),
              100 * r['searched'], r['hits'], r['gap'], r['stops'], r['err'], r['tag_err'], r['home'],
              np.mean(r['think']), '' if r['found'] == 4 else r['why']), flush=True)
 

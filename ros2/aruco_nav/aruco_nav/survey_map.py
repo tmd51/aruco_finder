@@ -26,6 +26,7 @@ class SurveyMap:
         z = lambda t: np.zeros((self.ny, self.nx), t)       # noqa: E731
         self.free, self.hit, self.stood = z(np.int32), z(np.int32), z(bool)
         self.block = z(bool)                # something stopped the robot here
+        self.noturn = z(bool)               # a turn here was refused by the live readings
         self.cx = (np.arange(self.nx) + 0.5) * CELL
         self.cy = (np.arange(self.ny) + 0.5) * CELL
         self.X, self.Y = np.meshgrid(self.cx, self.cy)

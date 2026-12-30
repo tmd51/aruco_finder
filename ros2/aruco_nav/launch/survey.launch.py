@@ -3,6 +3,7 @@
     ros2 launch aruco_nav survey.launch.py
     ros2 launch aruco_nav survey.launch.py wait:=true      starts when you call /survey_start
     ros2 launch aruco_nav survey.launch.py speed:=0.5      half speed
+    ros2 launch aruco_nav survey.launch.py tour:=false     skip standing on each tag
 
 Robot at HOME facing North and left alone: the gyro is zeroed first (8 s), then it
 counts down and DRIVES. Ctrl-C stops it. Works over SSH. Everything goes to
@@ -39,6 +40,7 @@ def generate_launch_description():
         DeclareLaunchArgument('speed', default_value='1.0'),
         DeclareLaunchArgument('budget_s', default_value='240.0'),
         DeclareLaunchArgument('go_home', default_value='true'),
+        DeclareLaunchArgument('tour', default_value='true'),        # stand on each tag after the search
         DeclareLaunchArgument('record', default_value='true'),
         Node(package='aruco_nav', executable='localiser_node', name='localiser_node', output='screen',
              parameters=[table]),
@@ -47,6 +49,7 @@ def generate_launch_description():
              on_exit=Shutdown(), parameters=[table, {
                  'wait': ParameterValue(Arg('wait'), value_type=bool), 'budget_s': num(Arg('budget_s')),
                  'go_home': ParameterValue(Arg('go_home'), value_type=bool),
+                 'tour': ParameterValue(Arg('tour'), value_type=bool),
                  'v_forward': fast(160.0), 'v_side': fast(85.0), 'v_reverse': fast(95.0)}]),
         ExecuteProcess(cmd=['bash', '-c', 'mkdir -p "$0" && exec ros2 bag record -o "$0/bag" "$@"', run] + TOPICS,
                        condition=IfCondition(Arg('record')), output='log'),

@@ -93,13 +93,14 @@ class Planner:
 
     def reach(self, walls, known, start, margin):
         """Seconds to every (heading, cell) from start, and how to get there."""
+        m = self.m
         hit, dark = self._boxes(walls, margin), self._boxes(~known, 0.0)
         close, near = self._boxes(walls, margin + 20.0) > 0, self._boxes(walls, margin + 40.0) > 0
         ok = (hit == 0).reshape(4, -1).ravel()
         s = self.index(start)
         if not ok[s]:
             return None
-        turn = np.tile(self.turn_room(walls, min(margin, 12.0)).ravel(), 4)
+        turn = np.tile((self.turn_room(walls, min(margin, 12.0)) & ~m.noturn).ravel(), 4)
         cost = np.where(dark.ravel() > 4, 1.6, 1.0) * np.where(close.ravel(), 2.0, np.where(near.ravel(), 1.2, 1.0))
         use = ok[self.A] & ok[self.B] & (~self.is_turn | turn[self.A])
         g = csr_matrix((self.C[use] * cost[self.B[use]], (self.A[use], self.B[use])), shape=(4 * self.n, 4 * self.n))
@@ -213,3 +214,42 @@ class Planner:
             goal = heading * self.n + int(np.argmin(far + 1e-3 * np.nan_to_num(T, posinf=0.0)))
         path = self.walk(pre, goal)
         return Plan(self.cut(path, dark), 0.0, 0, float(d[goal]), goal)
+
+    def to_tags(self, walls, known, start, tags, home):
+        """One search from start. tags: {id: (x, y)}. For each tag the quickest way
+        to stand with part of it under the body (a tag next to a wall can be reached
+        from beside it), and the time to HOME facing North: ({id: Plan}, home seconds).
+        A tag close to a wall is tried again with less wall clearance."""
+        r = self.solve(walls, known, start)
+        if r is None:
+            return {}, math.inf
+        out = self._tags(r, tags)
+        hk = self.index((home[0], home[1], 1))
+        home_s = float(r[0][hk])
+        rest = {t: p for t, p in tags.items() if t not in out}
+        if rest:
+            r2 = self.reach(walls, known, start, 12.0)
+            if r2 is not None:
+                out.update(self._tags(r2, rest))
+        return out, home_s
+
+    def _tags(self, r, tags):
+        d, pre, dark = r
+        m, T = self.m, d.reshape(4, self.m.ny, self.m.nx)
+        out = {}
+        for tid, (tx, ty) in tags.items():
+            best = None
+            for h in range(4):
+                c, s_ = math.cos(h * math.pi / 2.0), math.sin(h * math.pi / 2.0)
+                dx, dy = tx - m.X, ty - m.Y
+                f, l = c * dx + s_ * dy, -s_ * dx + c * dy
+                # aim 28 mm inside; arrival is checked at 8 mm (survey.on_tag), so stopping
+                # a little short still counts
+                under = (f < FRONT - 28.0) & (f > -REAR + 28.0) & (np.abs(l) < HALF - 28.0)
+                t = np.where(under & np.isfinite(T[h]), T[h] + 1e-4 * np.hypot(f, l), np.inf).ravel()
+                k = int(np.argmin(t))
+                if np.isfinite(t[k]) and (best is None or t[k] < best[0]):
+                    best = (float(t[k]), h * self.n + k)
+            if best:
+                out[tid] = Plan(self.cut(self.walk(pre, best[1]), dark), 0.0, 0, best[0], best[1])
+        return out

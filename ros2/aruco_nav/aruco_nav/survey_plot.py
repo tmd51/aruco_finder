@@ -13,7 +13,11 @@ def plot(r, path):
     wall = np.array([[c == '#' for c in row] for row in r['walls']])
     c = r['cell_mm'] * k
     fig, ax = plt.subplots(figsize=(6.4, 11))
-    ax.imshow(np.where(wall, 0.25, 1.0), cmap='gray', vmin=0, vmax=1, origin='lower', interpolation='nearest',
+    seen = r.get('seen')
+    shade = np.where(wall, 0.25, 1.0)
+    if seen:                                # floor the LiDAR never saw: grey
+        shade = np.where(np.array([[ch == '?' for ch in row] for row in seen]), 0.8, shade)
+    ax.imshow(shade, cmap='gray', vmin=0, vmax=1, origin='lower', interpolation='nearest',
               extent=(0, wall.shape[1] * c, 0, wall.shape[0] * c))
     if r['path']:
         p = np.array(r['path'])
