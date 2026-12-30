@@ -77,6 +77,11 @@ class RaceNode(Node):
         for i, row in enumerate(s.T):
             lines.append('  %8s  ' % (['HOME'] + s.ids)[i] + ''.join(
                 '%7s' % ('-' if i == j else 'x' if not math.isfinite(v) else '%.0f' % v) for j, v in enumerate(row)))
+        if s.specks:
+            lines.append('  (%d small wall specks in the survey map ignored)' % s.specks)
+        cut = [str(t) for t in s.ids if not math.isfinite(s.T[0][s.ids.index(t) + 1])]
+        if cut:
+            lines.append('  NO ROUTE from HOME to tag %s on the survey map' % ', '.join(cut))
         lines += ['  plan: HOME > %s  =  %d points' % (' > '.join(map(str, route)), pts),
                   '  (worked out in %.1f s)' % (time.monotonic() - t0), '=' * 62]
         log.info('\n'.join(lines))

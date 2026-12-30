@@ -15,9 +15,11 @@ import math
 import statistics
 
 import numpy as np
+from scipy import ndimage
 
 from .planner import FRONT, HALF, REAR
 from .survey import IN, VALUES, Survey
+from .survey_map import LIDAR_X
 from .tracker import wrap
 
 HOME = 0
@@ -66,6 +68,21 @@ def best_plan(T, start, mask, t_left, values, dt=0.25):
     return best[0], out[::-1]
 
 
+def drop_specks(wall, cell=20.0, keep_in=3.0):
+    """Wall pieces smaller than keep_in inches each way and clear of the perimeter
+    are dropped: walls on the 7 in grid are longer. A speck in the 30 Dec survey
+    (floor seen while standing still) closed the east corridor."""
+    lab, n = ndimage.label(wall, np.ones((3, 3), bool))
+    out = wall.copy()
+    lim = keep_in * IN / cell
+    for k, sl in enumerate(ndimage.find_objects(lab), 1):
+        h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        edge = sl[0].start == 0 or sl[1].start == 0 or sl[0].stop == wall.shape[0] or sl[1].stop == wall.shape[1]
+        if max(h, w) < lim and not edge:
+            out[lab == k] = False
+    return out
+
+
 class Race(Survey):
     def __init__(self, survey, home, race_s=150.0, margin_s=6.0, touch_s=1.0, scale=None, **kw):
         W, L = survey['table_mm']
@@ -73,9 +90,11 @@ class Race(Survey):
         rows = survey.get('seen') or survey['walls']
         g = np.array([[c for c in row] for row in rows])
         m = self.m
-        m.hit[g == '#'] = 50
-        m.free[g == '.'] = 5
+        wall = drop_specks(g == '#')
+        m.hit[wall] = 50
+        m.free[~wall & (g != '?')] = 5
         self.unseen = g == '?'
+        self.specks = int((g == '#').sum() - wall.sum())
         self.ids = [t['id'] for t in sorted(survey['tags'], key=lambda e: e['id'])]
         self.pos = {t['id']: (t['x'], t['y']) for t in survey['tags']}
         m.tags = list(self.pos.values())
@@ -88,6 +107,18 @@ class Race(Survey):
         self.touches, self.banks, self.pause_until = [], [], None
         self.plan_pts, self.route = 0, []
         self.need_plan = True
+
+    def add_turn(self, t_end, ranges, angle_min, step, turn_s=0.1):
+        """The survey's map is the one to trust: the live LiDAR only guards the
+        robot (in_the_way) and is not added to the map. Standing still at HOME it
+        saw the floor at 525-600 mm and walled itself in (30 Dec)."""
+        r = np.asarray(ranges, float) * 1000.0
+        th = angle_min + np.arange(len(r)) * step
+        good = np.isfinite(r)
+        self.scan = (t_end, LIDAR_X + r[good] * np.cos(th[good]), r[good] * np.sin(th[good]))
+        if len(self.poses) >= 2:
+            _, x, y, a = self.poses[-1]
+            self.m.stand(x, y, a)
 
     # ---- before the start -------------------------------------------------
     def place_state(self, plans):

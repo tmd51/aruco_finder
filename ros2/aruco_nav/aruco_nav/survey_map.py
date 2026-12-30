@@ -11,8 +11,9 @@ from scipy import ndimage
 
 CELL = 20.0
 LIDAR_X = 82.55
-NEAR = 600.0            # a return counts as a wall only this close: farther ones can be
-                        # the floor (22 Oct: returns at ~585 mm from HOME) or land off
+NEAR = 500.0            # a return counts as a wall only this close: farther ones can be
+                        # the floor (22 Oct: ~585 mm; 30 Dec race at HOME: 11,000 returns
+                        # at 525-600 mm on open floor, which walled HOME in) or land off
 FREE_RANGE = 1000.0
 WALL_H = 50.8
 

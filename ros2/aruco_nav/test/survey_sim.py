@@ -74,7 +74,7 @@ def blocks_view(world, cx, cy, tx, ty):
     return False
 
 
-def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, log=None, plan_lag=0.0, make=None,
+def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, log=None, plan_lag=0.0, make=None, floor=0.3,
              **kw):
     rnd, nr = random.Random(seed), np.random.default_rng(seed)
     home = (171.5, 184.15, math.pi / 2)
@@ -131,6 +131,9 @@ def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, l
             d = world.rays(P[0] + 82.55 * np.cos(P[2]), P[1] + 82.55 * np.sin(P[2]), np.cos(an), np.sin(an))
             d = d + nr.normal(0, 5, 504)
             d[blind | (d < 60) | ((d > 1000) & (nr.random(504) < .4))] = np.inf
+            # the black floor, seen at a shallow angle: 525-600 mm ahead (race at HOME, 30 Dec)
+            fl = (np.abs(angs) < math.radians(70)) & (d > 620) & (nr.random(504) < floor)
+            d[fl] = nr.uniform(525, 600, int(fl.sum()))
             for nm, (px, py, pa) in T.TOF.items():
                 c, s = math.cos(yaw), math.sin(yaw)
                 r = world.rays(x + (c * px - s * py) * 1000, y + (s * px + c * py) * 1000,
