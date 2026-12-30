@@ -38,7 +38,8 @@ def plot(r, path):
     ax.set_aspect('equal')
     ax.set_xlabel('inches from the west wall')
     ax.set_ylabel('inches from the south wall')
-    ax.set_title('%s, %.0f s, %.0f %% of the floor searched' % (r['why'], r['seconds'], 100 * r['searched']))
+    more = '' if r.get('searched') is None else ', %.0f %% of the floor searched' % (100 * r['searched'])
+    ax.set_title('%s, %.0f s%s' % (r['why'], r['seconds'], more))
     fig.savefig(path, dpi=110, bbox_inches='tight')
 
 

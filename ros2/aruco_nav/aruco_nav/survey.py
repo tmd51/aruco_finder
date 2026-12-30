@@ -315,11 +315,15 @@ class Survey:
         with self.lock:                     # a new plan must not arrive half way through
             return self._step(dt)
 
+    def arrived(self):
+        """True while the robot must stand still for a reason of its own state."""
+        return self.state == 'tour' and self.on_tag()
+
     def _step(self, dt):
-        if self.state == 'tour' and len(self.poses) >= 2 and self.on_tag():
+        if len(self.poses) >= 2 and self.arrived():
             self.speed = 0.0
             return 0.0, 0.0, 0.0
-        if self.state not in ('search', 'tour', 'home') or len(self.poses) < 2:
+        if self.state not in ('search', 'tour', 'home', 'race') or len(self.poses) < 2:
             self.speed = 0.0
             return 0.0, 0.0, 0.0
         t, x, y, a = self.poses[-1]
@@ -481,7 +485,7 @@ class Survey:
         known = self.m.known()
         seen = [''.join('#' if w else '.' if k else '?' for w, k in zip(wr, kr)) for wr, kr in zip(self.walls, known)]
         return dict(version='survey-v2', table_mm=[self.m.W, self.m.L], why=self.why, seconds=self.t_all,
-                    seen=seen, legs=self.legs, tour_end_s=self.t_tour,
+                    seen=seen, legs=self.legs, tour_end_s=self.t_tour, speeds_mm_s=[round(v, 1) for v in self.v[:3]],
                     not_stood_on=sorted(set(self.visit) | set(self.skipped)) if self.t_tour is not None else [],
                     searched=round(float(self.searched()), 3), pictures=self.pictures, stops=self.stops,
                     tags=list(self.tags.estimates().values()),

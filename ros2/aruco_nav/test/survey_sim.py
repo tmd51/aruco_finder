@@ -74,11 +74,12 @@ def blocks_view(world, cx, cy, tx, ty):
     return False
 
 
-def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, log=None, plan_lag=0.0, **kw):
+def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, log=None, plan_lag=0.0, make=None,
+             **kw):
     rnd, nr = random.Random(seed), np.random.default_rng(seed)
     home = (171.5, 184.15, math.pi / 2)
     cfg = T.table_cfg('test', world.W / IN, world.L / IN)
-    trk, sv = T.Tracker(cfg), Survey(world.W, world.L, home, **kw)
+    trk, sv = T.Tracker(cfg), (make or Survey)(world.W, world.L, home, **kw)
     sv.lag = plan_lag or None
     x, y, yaw = home[0] + rnd.uniform(-8, 8), home[1] + rnd.uniform(-8, 8), home[2] + math.radians(rnd.uniform(-2, 2))
     ox = oy = oa = 0.0
@@ -154,7 +155,7 @@ def simulate(world, tags, seed=0, plan_s=0.6, fps=6.0, limit=300.0, read=0.85, l
         if sv.state == 'wait' and t > 1.5:
             sv.start()
         if late and t >= late[0]:           # a plan that took plan_lag to make arrives now
-            if sv.state == late[1]:
+            if sv.state == late[1] and (sv.state != 'race' or sv.target is not None):
                 sv.adopt(late[2])
             late = None
         if (plan_at is None or t >= plan_at) and late is None:
@@ -218,3 +219,44 @@ if __name__ == '__main__':
         g = random.Random(k)
         tags = TAGS[k] if k < 2 else random_tags(g, TABLE)
         show('your table %d' % k, simulate(World(TABLE, off=6.0, rnd=g), tags, seed=k))
+
+
+def race(world, tags, survey, seed=0, **kw):
+    """The race from a survey.json, on the same simulated table."""
+    from aruco_nav.race import Race
+    holder = {}
+
+    def make(w, l, home, **k):
+        r = Race(survey, home, **k)
+        r.prepare()
+        holder['r'] = r
+        return r
+    out = simulate(world, tags, seed=seed, make=make, limit=170.0, **kw)
+    r = holder['r']
+    out.update(race=r.result(), banked=r.banked, touches=r.touches, forecast=r.forecast(),
+               true_touches=check_touches(out['path'], tags, r.touches, r.t0))
+    return out
+
+
+def check_touches(path, tags, touches, t0):
+    """Was each counted touch really over the tag? (true position, true pose)"""
+    P = np.array(path)
+    ok = []
+    for t, tid in touches:
+        i = min(len(P) - 1, int(np.searchsorted(P[:, 0], t + t0)))
+        _, x, y, a = P[i]
+        tx, ty = tags[tid][0] * IN, tags[tid][1] * IN
+        c, s = math.cos(a), math.sin(a)
+        f, l = c * (tx - x) + s * (ty - y), -s * (tx - x) + c * (ty - y)
+        # the tag is 2 in square: part of it under the body counts
+        ok.append(-95.25 - 25.0 < f < 120.65 + 25.0 and abs(l) < 75.0 + 25.0)
+    return ok
+
+
+def show_race(name, r):
+    f = r['forecast']
+    print('%-14s banked %3d (forecast %d: %s) touches %s | end %s at %.0f s, hits %d, closest %.1f mm, stops %d, '
+          'real touches %d/%d, back at %.0f mm' % (
+              name, r['banked'], f[0], '>'.join(map(str, f[1])), ' '.join('%d@%.0f' % (t, s) for s, t in r['touches']),
+              r['race']['why'], r['race']['seconds'] or -1, r['hits'], r['gap'], r['stops'],
+              sum(r['true_touches']), len(r['true_touches']), r['home']), flush=True)

@@ -3,7 +3,7 @@ from setuptools import setup
 
 name = 'aruco_nav'
 setup(
-    name=name, version='0.2.0', packages=[name],
+    name=name, version='0.3.0', packages=[name],
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + name]),
         ('share/' + name, ['package.xml']),
@@ -17,5 +17,6 @@ setup(
     entry_points={'console_scripts': [
         'localiser_node = aruco_nav.localiser_node:main',
         'tags_node = aruco_nav.tags_node:main',
-        'survey_node = aruco_nav.survey_node:main']},
+        'survey_node = aruco_nav.survey_node:main',
+        'race_node = aruco_nav.race_node:main']},
 )

@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>aruco_nav</name>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
   <description>aruco_finder localiser, mapping and survey</description>
   <maintainer email="tmd@todo.todo">tmd</maintainer>
   <license>MIT</license>

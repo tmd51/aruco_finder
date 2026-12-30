@@ -32,7 +32,7 @@ class Led:
     chip also works, but lights nothing (20 Dec: no flash in the first runs)."""
 
     def __init__(self):
-        self.set, self.off, self.where = lambda on: None, None, 'not found'
+        self.set, self.off, self.where, self.lg, self.h = lambda on: None, None, 'not found', None, None
         try:
             import lgpio
         except ImportError:
@@ -44,8 +44,8 @@ class Led:
                 h = lgpio.gpiochip_open(n)
             except Exception:
                 continue
-            try:
-                label = str(lgpio.gpio_get_chip_info(h)[2])
+            try:                            # (lines, name, label), with a status first on some versions
+                label = ' '.join(str(v) for v in lgpio.gpio_get_chip_info(h)[1:])
             except Exception:
                 label = ''
             chips.append((0 if 'rp1' in label else 1, n, h, label))
@@ -56,6 +56,7 @@ class Led:
                     lgpio.gpio_claim_output(h, LED, 0)
                     self.set = lambda on, h=h: lgpio.gpio_write(h, LED, int(on))
                     self.where = 'gpiochip%d (%s)' % (n, label)
+                    self.lg, self.h = lgpio, h
                     continue
                 except Exception:
                     pass
@@ -63,6 +64,16 @@ class Led:
                 lgpio.gpiochip_close(h)
             except Exception:
                 pass
+
+    def reader(self, pin):
+        """A function that reads an input pin (pulled down) on the same chip, or None."""
+        if self.lg is None:
+            return None
+        try:
+            self.lg.gpio_claim_input(self.h, pin, self.lg.SET_PULL_DOWN)
+            return lambda: self.lg.gpio_read(self.h, pin)
+        except Exception:
+            return None
 
     def flash(self, s=1.0):
         self.set(True)
